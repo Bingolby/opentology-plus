@@ -40,9 +40,8 @@ node --test test/*.test.mjs
   - `OpenTology 0.4.1`: `56.6s` mean (`56.0s` median), `36,032` net tokens, `12/12` pass
   - `OpenTology-Plus 0.5.0`: `52.9s` mean (`52.4s` median), `36,125` net tokens, `12/12` pass
   - **`OpenTology-Plus 0.5.1`**: **`45.2s` median** (`44.6s` mean excl. 1 API latency spike; `58.0s` raw mean), **`32,582` net tokens (`-3.1%` vs Bare, `-9.6%` vs `0.4.1`)**, `12/12` pass, `1.83` queries/run — **first tool to beat Bare Agent on both median latency and net tokens**.
-- **`jmc-diagnosis-ai` Benchmark (`D02`–`D05`, 151 Python files / 191 duplicate symbols, Trae CLI + DeepSeek V4.1 Flash)**:
-  - `OpenTology-Plus 0.5.1`: `61.7s` mean, `393k` net tokens (beats Graphify `69.2s / 487k`, matches Archify `61.3s`, beats Bare net tokens `396k`).
-  - Note on `D01`: `OpenTology-Plus` accurately resolved that `jlInterface/*Interface.py` actually imports `ai_chat/getEmbedding.py` (`imported by (9)`) rather than the orphaned `jlInterface/getEmbedding.py` copy.
+- **`jmc-diagnosis-ai` v2 Clean 5-Arm Benchmark (`D01`–`D05`, 151 Python files / 191 duplicate symbols, Trae CLI + DeepSeek V4.1 Flash, 10 runs/arm, 50 runs total)**:
+  - **`OpenTology-Plus 0.5.1`**: **`10/10` first-pass**, **`52.4s` mean (`51.6s` median)**, **`334,009` net tokens** — **#1 overall among all knowledge tools** (beats `OpenTology 0.4.1` `56.7s / 366k` by **`-7.6%` time / `-8.9%` net tokens / `-17.3%` median time**, beats `Archify` `343k` and `Graphify` `378k` on net tokens; saves **`-21.2%` net tokens** on `D01` duplicate-copy disambiguation and wins **`D04`** outright at `47.9s / 345k`).
 
 ## License
 
