@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 
+const STOP_SUBS = new Set(['id', 'ts', 'js', 'py', 'to', 'in', 'of', 'is', 'on', 'or', 'as', 'at', 'by', 'v1', 'v2'])
+
 function tokenize(query) {
   // Preserve route-like tokens, header-like tokens, and standard identifiers
   const raw = query.trim()
@@ -8,7 +10,8 @@ function tokenize(query) {
     const clean = tok.replace(/^['"`(]+|['"`),;]+$/g, '')
     if (clean.length >= 2) parts.add(clean.toLowerCase())
     for (const sub of clean.split(/[^a-zA-Z0-9_\u4e00-\u9fff]+/)) {
-      if (sub.length >= 2) parts.add(sub.toLowerCase())
+      const low = sub.toLowerCase()
+      if (low.length >= 3 && !STOP_SUBS.has(low)) parts.add(low)
     }
   }
   return [...parts].slice(0, 18)
