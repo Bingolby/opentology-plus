@@ -17,13 +17,14 @@ function tokenize(query) {
   return [...parts].slice(0, 18)
 }
 
-export function queryIndex(indexOrPath, query, { budget = 2400 } = {}) {
+export function queryIndex(indexOrPath, query, { budget = 3200 } = {}) {
   const index = typeof indexOrPath === 'string'
     ? JSON.parse(readFileSync(indexOrPath, 'utf8'))
     : indexOrPath
 
   const terms = tokenize(query)
   const wantsUat = terms.some((t) => t.includes('uat') || t.includes('bak') || t.includes('test'))
+  const wantsCalls = /\b(?:call|calls|caller|callee|->)\b/i.test(query)
 
   const scoredFiles = []
   for (const f of index.files) {
@@ -117,7 +118,8 @@ export function queryIndex(indexOrPath, query, { budget = 2400 } = {}) {
   }
 
   const lines = [header]
-  for (const item of scoredFiles.slice(0, 12)) {
+  const showCalls = wantsCalls || scoredFiles.length <= 3
+  for (const item of scoredFiles.slice(0, 10)) {
     const f = item.file
     const block = [`${f.path} (${f.loc}L)`]
 
@@ -138,18 +140,17 @@ export function queryIndex(indexOrPath, query, { budget = 2400 } = {}) {
     }
 
     if (f.imports && f.imports.length > 0) {
-      const deps = f.imports.slice(0, 6)
-      const suffix = f.imports.length > 6 ? ` +${f.imports.length - 6} more` : ''
+      const deps = f.imports.slice(0, 5)
+      const suffix = f.imports.length > 5 ? ` +${f.imports.length - 5} more` : ''
       block.push(`  imports: ${deps.join(', ')}${suffix}`)
     }
 
-    if (item.hitCalls.length > 0) {
+    if (showCalls && item.hitCalls.length > 0) {
       block.push('  calls: ' + item.hitCalls.map((c) => `${c.caller} -> ${c.callee} (L${c.line})`).join('; '))
     }
 
     const candidate = [...lines, ...block].join('\n')
     if (candidate.length > budget && lines.length > 1) {
-      lines.push(`[truncated; ${scoredFiles.length - scoredFiles.indexOf(item)} more matching files]`)
       break
     }
     lines.push(...block)

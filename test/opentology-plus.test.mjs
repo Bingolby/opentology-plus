@@ -43,6 +43,27 @@ test('TypeScript routes, env vars, headers and reverse imports are indexed with 
     assert.match(rHeader, /src\/asr\.ts/)
     assert.match(rHeader, /\[header\] X-JMC-Trace-ID \(L4\)/)
     assert.match(rHeader, /imported by \(1\): src\/server\.ts/)
+    assert.ok(!rHeader.includes('[truncated;'))
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('Multi-file query uses compact view without call spam unless requested', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'ot-plus-compact-'))
+  try {
+    for (let i = 1; i <= 5; i++) {
+      mkdirSync(path.join(tmp, `pkg${i}`), { recursive: true })
+      writeFileSync(path.join(tmp, `pkg${i}/embed.py`), `class GetEmbedding:\n    def encode(self, x):\n        return self.client.post(x)\n`)
+    }
+    const idx = buildIndex(tmp)
+    const compact = queryIndex(idx, 'GetEmbedding')
+    assert.ok(!compact.includes('  calls: '))
+    assert.ok(!compact.includes('[truncated;'))
+    assert.match(compact, /pkg5\/embed\.py/)
+
+    const detailed = queryIndex(idx, 'GetEmbedding calls')
+    assert.match(detailed, /  calls: /)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

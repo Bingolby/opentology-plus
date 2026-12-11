@@ -106,13 +106,14 @@ function scanTsJsFile(rootDir, rel) {
       }
     }
 
-    // Lightweight call extraction within named functions/methods
-    if (currentFn) {
+    // Lightweight call extraction within named functions/methods (skip declaration lines themselves)
+    if (currentFn && !clsM && !fnM && lineNo !== (symbols[symbols.length - 1]?.line ?? -1)) {
       for (const m of line.matchAll(/\b((?:this\.)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(/g)) {
         const callee = m[1]
         const tail = callee.split('.').pop()
         if (['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'typeof', 'await', 'function', 'super'].includes(callee)) continue
         if (TS_NOISE.has(callee) || TS_NOISE.has(tail)) continue
+        if (callee === currentFn || tail === currentFn.split('.').pop()) continue
         calls.push({ caller: currentFn, callee, line: lineNo })
       }
     }
@@ -306,7 +307,7 @@ export function buildIndex(rootDir) {
   }
 
   return {
-    version: '0.5.0',
+    version: '0.5.1',
     engine: 'opentology-plus',
     stats,
     files: fileEntries,
