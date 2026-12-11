@@ -19,6 +19,7 @@ NOISE_CALLS = {
 ENV_RE = re.compile(r"""os\.(?:getenv|environ\.get)\(\s*['"]([A-Z][A-Z0-9_]{2,})['"]|os\.environ\[\s*['"]([A-Z][A-Z0-9_]{2,})['"]\s*\]""")
 HEADER_RE = re.compile(r"""['"](X-[A-Za-z0-9-]+|x-[a-z0-9-]+|Content-Type|Authorization)['"]""")
 ROUTE_RE = re.compile(r"""@\w+\.(?:route|get|post|put|delete|patch)\(\s*['"]([^'"]+)['"]""")
+SCRIPT_REF_RE = re.compile(r"""['"]([A-Za-z0-9_./-]+\.py)['"]""")
 
 
 def dotted_name(node) -> str | None:
@@ -38,8 +39,9 @@ def scan_file(root: Path, file_path: Path) -> dict:
     calls = []
     raw_imports = []
     anchors = []
+    script_refs = []
 
-    # Regex anchors with exact line numbers
+    # Regex anchors & subprocess/script references with exact line numbers
     for idx, line in enumerate(lines, 1):
         for m in ROUTE_RE.finditer(line):
             anchors.append({"kind": "route", "value": m.group(1), "line": idx})
@@ -51,6 +53,9 @@ def scan_file(root: Path, file_path: Path) -> dict:
             val = m.group(1)
             if val.lower() not in {"content-type", "authorization"}:
                 anchors.append({"kind": "header", "value": val, "line": idx})
+        if not line.lstrip().startswith("#"):
+            for m in SCRIPT_REF_RE.finditer(line):
+                script_refs.append(m.group(1))
 
     try:
         tree = ast.parse(text, filename=rel)
@@ -101,6 +106,7 @@ def scan_file(root: Path, file_path: Path) -> dict:
         "symbols": symbols,
         "calls": calls[:60],
         "raw_imports": raw_imports,
+        "script_refs": list(dict.fromkeys(script_refs))[:40],
         "anchors": anchors[:40],
     }
 

@@ -266,9 +266,18 @@ export function buildIndex(rootDir) {
   // Collect candidate Python package roots (top-level directories)
   const pyRoots = [...new Set(pyFiles.map((f) => (f.includes('/') ? f.split('/')[0] : '')).filter(Boolean))]
 
-  // Resolve forward & reverse import edges
+  // Resolve forward & reverse import edges + implicit script dispatch edges (spawns / spawnedBy)
   const importsMap = Object.fromEntries(files.map((f) => [f, new Set()]))
   const importedByMap = Object.fromEntries(files.map((f) => [f, new Set()]))
+  const spawnsMap = Object.fromEntries(files.map((f) => [f, new Set()]))
+  const spawnedByMap = Object.fromEntries(files.map((f) => [f, new Set()]))
+
+  const byBasename = new Map()
+  for (const f of files) {
+    const bn = posixpath.basename(f)
+    if (!byBasename.has(bn)) byBasename.set(bn, [])
+    byBasename.get(bn).push(f)
+  }
 
   for (const rec of records) {
     if (rec.lang === 'python') {
@@ -276,6 +285,22 @@ export function buildIndex(rootDir) {
         for (const target of resolvePyImport(rec.path, imp, fileSet, pyRoots)) {
           importsMap[rec.path].add(target)
           importedByMap[target].add(rec.path)
+        }
+      }
+      const fromDir = posixpath.dirname(rec.path)
+      for (const ref of rec.script_refs || []) {
+        const cleanRef = ref.replace(/^\.\//, '')
+        const sameDirCand = fromDir === '.' ? cleanRef : posixpath.normalize(`${fromDir}/${cleanRef}`)
+        let target = null
+        if (fileSet.has(sameDirCand) && sameDirCand !== rec.path) target = sameDirCand
+        else if (fileSet.has(cleanRef) && cleanRef !== rec.path) target = cleanRef
+        else {
+          const matches = (byBasename.get(posixpath.basename(cleanRef)) || []).filter((p) => p !== rec.path)
+          if (matches.length === 1) target = matches[0]
+        }
+        if (target) {
+          spawnsMap[rec.path].add(target)
+          spawnedByMap[target].add(rec.path)
         }
       }
     } else {
@@ -288,6 +313,7 @@ export function buildIndex(rootDir) {
       }
     }
     delete rec.raw_imports
+    delete rec.script_refs
   }
 
   const fileEntries = records
@@ -296,6 +322,8 @@ export function buildIndex(rootDir) {
       ...rec,
       imports: [...importsMap[rec.path]].sort(),
       importedBy: [...importedByMap[rec.path]].sort(),
+      spawns: [...spawnsMap[rec.path]].sort(),
+      spawnedBy: [...spawnedByMap[rec.path]].sort(),
     }))
 
   const stats = {
@@ -304,10 +332,11 @@ export function buildIndex(rootDir) {
     calls: fileEntries.reduce((s, f) => s + f.calls.length, 0),
     anchors: fileEntries.reduce((s, f) => s + f.anchors.length, 0),
     importEdges: fileEntries.reduce((s, f) => s + f.imports.length, 0),
+    spawnEdges: fileEntries.reduce((s, f) => s + f.spawns.length, 0),
   }
 
   return {
-    version: '0.5.1',
+    version: '0.6.0',
     engine: 'opentology-plus',
     stats,
     files: fileEntries,

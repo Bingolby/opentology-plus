@@ -1,6 +1,6 @@
 {
   "name": "opentology-plus",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Maintained, high-precision code knowledge graph successor to OpenTology 0.4.1 with line numbers, file-qualified call edges, reverse import resolution, and route/env/header anchors.",
   "type": "module",
   "bin": {

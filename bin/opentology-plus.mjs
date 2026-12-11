@@ -13,7 +13,7 @@ if (cmd === 'scan') {
 } else if (cmd === 'query') {
   const indexPath = args[0]
   const budgetIdx = args.indexOf('--budget')
-  const budget = budgetIdx >= 0 ? Number(args[budgetIdx + 1]) : 3200
+  const budget = budgetIdx >= 0 ? Number(args[budgetIdx + 1]) : 3600
   const qParts = args.slice(1).filter((a, i) => {
     const absIdx = i + 1
     return absIdx !== budgetIdx && absIdx !== budgetIdx + 1

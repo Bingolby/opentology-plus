@@ -17,11 +17,31 @@ function tokenize(query) {
   return [...parts].slice(0, 18)
 }
 
-export function queryIndex(indexOrPath, query, { budget = 3200 } = {}) {
+function formatCompactPaths(paths, limit = 24) {
+  const shown = paths.slice(0, limit)
+  const groups = new Map()
+  for (const p of shown) {
+    const idx = p.lastIndexOf('/')
+    const dir = idx >= 0 ? p.slice(0, idx) : ''
+    const base = idx >= 0 ? p.slice(idx + 1) : p
+    if (!groups.has(dir)) groups.set(dir, [])
+    groups.get(dir).push(base)
+  }
+  const parts = []
+  for (const [dir, bases] of groups) {
+    if (bases.length === 1) parts.push(dir ? `${dir}/${bases[0]}` : bases[0])
+    else parts.push(dir ? `${dir}/{${bases.join(', ')}}` : `{${bases.join(', ')}}`)
+  }
+  const suffix = paths.length > limit ? ` +${paths.length - limit} more` : ''
+  return parts.join(', ') + suffix
+}
+
+export function queryIndex(indexOrPath, query, { budget = 3600 } = {}) {
   const index = typeof indexOrPath === 'string'
     ? JSON.parse(readFileSync(indexOrPath, 'utf8'))
     : indexOrPath
 
+  const fileByPath = new Map(index.files.map((f) => [f.path, f]))
   const terms = tokenize(query)
   const wantsUat = terms.some((t) => t.includes('uat') || t.includes('bak') || t.includes('test'))
   const wantsCalls = /\b(?:call|calls|caller|callee|->)\b/i.test(query)
@@ -134,15 +154,34 @@ export function queryIndex(indexOrPath, query, { budget = 3200 } = {}) {
     }
 
     if (f.importedBy && f.importedBy.length > 0) {
-      const callers = f.importedBy.slice(0, 6)
-      const suffix = f.importedBy.length > 6 ? ` +${f.importedBy.length - 6} more` : ''
-      block.push(`  imported by (${f.importedBy.length}): ${callers.join(', ')}${suffix}`)
+      block.push(`  imported by (${f.importedBy.length}): ${formatCompactPaths(f.importedBy, 24)}`)
     }
 
     if (f.imports && f.imports.length > 0) {
-      const deps = f.imports.slice(0, 5)
-      const suffix = f.imports.length > 5 ? ` +${f.imports.length - 5} more` : ''
-      block.push(`  imports: ${deps.join(', ')}${suffix}`)
+      block.push(`  imports (${f.imports.length}): ${formatCompactPaths(f.imports, 16)}`)
+    }
+
+    if (f.spawns && f.spawns.length > 0) {
+      block.push(`  spawns (${f.spawns.length}): ${formatCompactPaths(f.spawns, 24)}`)
+    }
+
+    if (f.spawnedBy && f.spawnedBy.length > 0) {
+      block.push(`  spawned by (${f.spawnedBy.length}): ${formatCompactPaths(f.spawnedBy, 12)}`)
+    }
+
+    // 2-hop neighborhood summary for top 2 files (BFS depth=2 impact scope)
+    if (lines.length < 18 && scoredFiles.indexOf(item) < 2) {
+      const hop2Callers = new Set()
+      for (const callerPath of (f.importedBy || []).slice(0, 20)) {
+        const cf = fileByPath.get(callerPath)
+        if (!cf) continue
+        for (const p2 of [...(cf.importedBy || []), ...(cf.spawnedBy || [])]) {
+          if (p2 !== f.path && !(f.importedBy || []).includes(p2)) hop2Callers.add(p2)
+        }
+      }
+      if (hop2Callers.size > 0) {
+        block.push(`  2-hop callers (${hop2Callers.size}): ${formatCompactPaths([...hop2Callers].sort(), 16)}`)
+      }
     }
 
     if (showCalls && item.hitCalls.length > 0) {

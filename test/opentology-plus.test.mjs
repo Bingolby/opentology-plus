@@ -68,3 +68,30 @@ test('Multi-file query uses compact view without call spam unless requested', ()
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('v0.6.0 groups high fan-in callers without 6-item cap and resolves script spawns + 2-hop callers', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'ot-plus-v060-'))
+  try {
+    mkdirSync(path.join(tmp, 'jobs'), { recursive: true })
+    writeFileSync(path.join(tmp, 'jobs/db.py'), `class MysqlLib:\n    def __init__(self, cfg): pass\n`)
+    const taskNames = []
+    for (let i = 1; i <= 8; i++) {
+      const name = `task${i}.py`
+      taskNames.push(name)
+      writeFileSync(path.join(tmp, `jobs/${name}`), `from db import MysqlLib\ndef run():\n    MysqlLib({})\n`)
+    }
+    writeFileSync(
+      path.join(tmp, 'jobs/scheduler.py'),
+      `import subprocess\nSCRIPTS = [${taskNames.map((n) => `'${n}'`).join(', ')}]\ndef run():\n    subprocess.run(['python', 'task1.py'])\n`,
+    )
+    const idx = buildIndex(tmp)
+    const outDb = queryIndex(idx, 'MysqlLib')
+    assert.match(outDb, /imported by \(8\): jobs\/\{task1\.py, .*task8\.py\}/)
+    assert.match(outDb, /2-hop callers \(1\): jobs\/scheduler\.py/)
+
+    const outSched = queryIndex(idx, 'scheduler')
+    assert.match(outSched, /spawns \(8\): jobs\/\{task1\.py, .*task8\.py\}/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
