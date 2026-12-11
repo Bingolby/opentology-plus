@@ -1,0 +1,16 @@
+{
+  "name": "opentology-plus",
+  "version": "0.5.0",
+  "description": "Maintained, high-precision code knowledge graph successor to OpenTology 0.4.1 with line numbers, file-qualified call edges, reverse import resolution, and route/env/header anchors.",
+  "type": "module",
+  "bin": {
+    "opentology-plus": "./bin/opentology-plus.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

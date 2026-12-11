@@ -1,0 +1,4 @@
+node_modules/
+.opentology-plus/
+*.log
+.DS_Store
