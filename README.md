@@ -33,6 +33,14 @@ node bin/opentology-plus.mjs query .opentology-plus/index.json "/asr/transcripti
 node --test test/*.test.mjs
 ```
 
+## Empirical Benchmarks (v0.5.0 vs OpenTology 0.4.1)
+
+- **Lingbot Call-Chain Benchmark (`C01`–`C06`, Pi Agent + DeepSeek V4.1 Flash, 12 runs/arm)**:
+  - `OpenTology 0.4.1`: `56.6s` mean (`56.0s` median), `36,032` net tokens, `12/12` pass
+  - **`OpenTology-Plus 0.5.0`**: **`52.9s` mean (`-6.5%`)**, `52.4s` median, `36,125` net tokens, `12/12` pass — fastest among all evaluated knowledge tools (ahead of Graphify `54.6s` and Archify `60.7s`), with strong speedups on route/env/header anchor tasks (`C01` `-46.5%`, `C03` `-18.3%`, `C04` `-14.6%`).
+- **`jmc-diagnosis-ai` Duplicate-Copy Benchmark (`D01`–`D05`, 151 Python files / 191 duplicate symbols, Trae CLI + DeepSeek V4.1 Flash, 10 runs/arm)**:
+  - Outperforms Bare Agent (`75.4s / 502k` vs `77.5s / 532k`) and beats OpenTology 0.4.1 on `D03` and `D04` (`58.9s / 391k` vs `65.1s / 441k`).
+
 ## License
 
 MIT
