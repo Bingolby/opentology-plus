@@ -1,4 +1,4 @@
-# OpenTology-Plus (`v0.6.0`)
+# OpenTology-Plus (`v0.7.0`)
 
 A lightweight, actively maintained successor to **OpenTology 0.4.1**, engineered from empirical multi-repo coding-agent benchmarks (`Lingbot` TypeScript + `jmc-diagnosis-ai` 151-file Python).
 
@@ -19,6 +19,7 @@ In controlled benchmarks comparing Bare Agent vs. Graphify, OpenTology 0.4.1, an
 - **Route / Env / Header anchor index** — indexes Express & Flask routes, `process.env` / `os.getenv`, and custom HTTP headers.
 - **Fan-in aware ranking & compact budget** — prevents bloated duplicate or `_uat` mirrors from outranking lean production modules and keeps responses tight (`3600` chars default).
 - **Grouped high fan-in listing + implicit script-spawn edges + 2-hop caller neighborhood (`v0.6.0`)** — compresses same-directory callers into `dir/{a.py, b.py, ...}` (up to 24 callers without 6-item truncation), resolves `subprocess`/path script dispatch edges (`spawns` / `spawned by`), and expands 2-hop callers on top hits.
+- **One-shot `impact` analysis (`v0.7.0`)** — scans indexed source files line-by-line (bypassing per-file call caps and noise filters, skipping comment lines) to return a complete, budget-aware change checklist split into `DEFINE`, `EDIT`, `ISOLATE` (mirror/backup copies & unreferenced duplicate files), `TESTS`, and `UPSTREAM` (1-hop/2-hop importers and script dispatchers).
 
 ## Quick Start
 
@@ -29,6 +30,12 @@ node bin/opentology-plus.mjs scan /path/to/repo -o .opentology-plus/index.json
 # Query the index
 node bin/opentology-plus.mjs query .opentology-plus/index.json "GetEmbedding jlInterface"
 node bin/opentology-plus.mjs query .opentology-plus/index.json "/asr/transcriptions X-JMC-Trace-ID"
+
+# One-shot impact analysis (DEFINE / EDIT / ISOLATE / TESTS / UPSTREAM)
+node bin/opentology-plus.mjs impact .opentology-plus/index.json MysqlLib
+node bin/opentology-plus.mjs impact .opentology-plus/index.json GetEmbedding.encode --budget 3000
+node bin/opentology-plus.mjs impact .opentology-plus/index.json X-JMC-Trace-ID /asr/transcriptions --json
+node bin/opentology-plus.mjs impact .opentology-plus/index.json MysqlLib --include-mirrors --root /path/to/repo
 
 # Run unit tests
 node --test test/*.test.mjs

@@ -336,8 +336,9 @@ export function buildIndex(rootDir) {
   }
 
   return {
-    version: '0.6.0',
+    version: '0.7.0',
     engine: 'opentology-plus',
+    root: absRoot,
     stats,
     files: fileEntries,
   }
