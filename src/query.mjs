@@ -17,7 +17,7 @@ function tokenize(query) {
   return [...parts].slice(0, 18)
 }
 
-export function formatCompactPaths(paths, limit = 24) {
+function formatCompactPaths(paths, limit = 24) {
   const shown = paths.slice(0, limit)
   const groups = new Map()
   for (const p of shown) {
