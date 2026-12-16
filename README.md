@@ -34,6 +34,28 @@ node bin/opentology-plus.mjs query .opentology-plus/index.json "/asr/transcripti
 node --test test/*.test.mjs
 ```
 
+## Team Deployment (`init` / `AGENTS.md` / Skill / MCP)
+
+To deploy OpenTology-Plus into a target repository so coding agents use it automatically:
+
+```bash
+# One-command setup in a target repo:
+# builds .opentology-plus/index.json, updates .gitignore,
+# injects AGENTS.md snippet, installs Skill, and writes .mcp.json
+node bin/opentology-plus.mjs init /path/to/target-repo
+
+# Or choose specific targets / local checkout path for MCP:
+node bin/opentology-plus.mjs init /path/to/target-repo --agents --skill --no-scan
+node bin/opentology-plus.mjs init /path/to/target-repo --mcp --local-path
+```
+
+- **`AGENTS.md` template** (`templates/AGENTS.md`): idempotently injected between `<!-- opentology-plus:start -->` and `<!-- opentology-plus:end -->` markers so agents query the index before multi-file edits and avoid `_uat` / unreferenced duplicates.
+- **Agent Skill** (`skills/opentology-plus/SKILL.md`): installed to `.agents/skills/opentology-plus/SKILL.md` (customizable via `--skill-dir`, e.g. `.claude/skills`).
+- **Lightweight stdio MCP Server** (`bin/opentology-plus-mcp.mjs`, template in `templates/mcp.json`): zero-dependency JSON-RPC 2.0 server exposing two compact tools:
+  - `opentology_query(query, root?, budget?)` — auto-scans `.opentology-plus/index.json` if missing, then returns `queryIndex(...)`.
+  - `opentology_scan(root?, outPath?)` — builds or refreshes `.opentology-plus/index.json`.
+- **Git hygiene**: commit `AGENTS.md`, the Skill file, and `.mcp.json`; keep `.opentology-plus/` in `.gitignore` (index rebuilds locally in < 1s).
+
 ## Empirical Benchmarks (`v0.5.1` vs `v0.5.0` vs OpenTology `0.4.1`)
 
 - **Lingbot Call-Chain Benchmark (`C01`–`C06`, Pi Agent + DeepSeek V4.1 Flash, 12 runs/arm)**:

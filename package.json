@@ -4,7 +4,8 @@
   "description": "Maintained, high-precision code knowledge graph successor to OpenTology 0.4.1 with line numbers, file-qualified call edges, reverse import resolution, and route/env/header anchors.",
   "type": "module",
   "bin": {
-    "opentology-plus": "./bin/opentology-plus.mjs"
+    "opentology-plus": "./bin/opentology-plus.mjs",
+    "opentology-plus-mcp": "./bin/opentology-plus-mcp.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "opentology-plus": {
+      "command": "opentology-plus-mcp",
+      "args": ["--root", "."]
+    }
+  }
+}
