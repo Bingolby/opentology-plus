@@ -212,3 +212,28 @@ test('indexer & locate ignore agent/skill/tool dot-directories like .pi and .age
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('locate normalizes trailing call parens and declaration keyword prefixes', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'ot-locate-norm-'))
+  try {
+    mkdirSync(path.join(tmp, 'app'), { recursive: true })
+    writeFileSync(path.join(tmp, 'app/models.py'), `class AgentEvent:\n    pass\n`)
+    writeFileSync(path.join(tmp, 'app/client.py'), `from models import AgentEvent\nasync def process_loop():\n    return AgentEvent(x=1)\n`)
+    writeFileSync(path.join(tmp, 'app/other.py'), `class Unrelated:\n    def helper():\n        return 1\n`)
+
+    const r1 = locateCode(tmp, 'AgentEvent(')
+    assert.equal(r1.mode, 'direct')
+    assert.deepEqual(r1.hits.map((h) => h.path), ['app/models.py', 'app/client.py'])
+
+    const r2 = locateCode(tmp, 'class AgentEvent')
+    assert.equal(r2.mode, 'direct')
+    assert.deepEqual(r2.hits.map((h) => h.path), ['app/models.py', 'app/client.py'])
+    assert.ok(!r2.text.includes('other.py'))
+
+    const r3 = locateCode(tmp, 'async def process_loop')
+    assert.equal(r3.mode, 'direct')
+    assert.deepEqual(r3.hits.map((h) => h.path), ['app/client.py'])
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})

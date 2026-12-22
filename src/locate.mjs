@@ -56,7 +56,21 @@ function stripOuterQuotes(s) {
 }
 
 function classifyQuery(rawQuery) {
-  const q = stripOuterQuotes(rawQuery.trim())
+  let q = stripOuterQuotes(rawQuery.trim())
+  if (!q) return { raw: q, kind: 'empty', tokens: [], literal: false }
+
+  // Normalize common declaration prefixes (e.g. "class AgentEvent", "async def process_loop")
+  // and trailing call parens (e.g. "AgentEvent(", "AgentEvent()", "App.run(") into clean symbols.
+  const declMatch = q.match(
+    /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:class|def|function|fn|fun|interface|type|struct|enum|const|let|var|object|trait|protocol)\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*(?:\(\s*\)|\(|:)?$/i,
+  )
+  if (declMatch) {
+    q = declMatch[1]
+  } else {
+    const callMatch = q.match(/^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*(?:\(\s*\)|\(|:)$/)
+    if (callMatch) q = callMatch[1]
+  }
+
   const qLow = q.toLowerCase()
   if (!q) return { raw: q, kind: 'empty', tokens: [], literal: false }
 
@@ -98,7 +112,7 @@ function classifyQuery(rawQuery) {
 
   const tokens = [...new Set(
     q.split(/\s+/)
-      .map((t) => t.replace(/^['"`(]+|['"`),;]+$/g, ''))
+      .map((t) => t.replace(/^['"`(]+|['"`(),;:]+$/g, ''))
       .filter((t) => t.length >= 2 && !STOP_TOKENS.has(t.toLowerCase())),
   )].slice(0, 12)
 
