@@ -19,6 +19,25 @@ const TS_NOISE = new Set([
   'isArray', 'isFinite', 'isInteger', 'now', 'toISOString', 'toString', 'has', 'get', 'set', 'delete',
 ])
 
+const KT_NOISE = new Set([
+  'if', 'for', 'while', 'when', 'catch', 'return', 'throw', 'super', 'this',
+  'listOf', 'mutableListOf', 'mapOf', 'mutableMapOf', 'setOf', 'emptyList', 'emptyMap', 'emptySet', 'arrayOf',
+  'let', 'run', 'also', 'apply', 'with', 'takeIf', 'takeUnless', 'runCatching',
+  'getOrNull', 'getOrDefault', 'getOrElse', 'onFailure', 'onSuccess',
+  'map', 'mapNotNull', 'filter', 'forEach', 'any', 'all', 'none', 'first', 'firstOrNull', 'find', 'count',
+  'joinToString', 'startsWith', 'endsWith', 'contains', 'replace', 'trim', 'split',
+  'isBlank', 'isNotBlank', 'isEmpty', 'isNotEmpty', 'orEmpty',
+  'toString', 'toInt', 'toLong', 'toDouble', 'toByteArray',
+  'optString', 'optInt', 'optBoolean', 'optLong', 'optJSONObject', 'optJSONArray',
+  'put', 'get', 'set', 'add', 'remove', 'clear', 'size', 'length',
+  'remember', 'mutableStateOf', 'mutableIntStateOf', 'mutableStateListOf', 'mutableStateMapOf',
+  'Color', 'Modifier', 'Box', 'Row', 'Column', 'Spacer', 'Text', 'item', 'items',
+  'launch', 'withContext', 'delay', 'repeat', 'require', 'check', 'error', 'println',
+  'd', 'e', 'w', 'i', 'v', 'info', 'warn', 'log',
+])
+
+const KT_SKIP_EXPORT_NAMES = new Set(['main', 'equals', 'hashCode', 'toString', 'copy', 'component1'])
+
 function walkFiles(rootDir) {
   const out = []
   function walk(dir) {
@@ -29,7 +48,7 @@ function walkFiles(rootDir) {
       if (entry.isDirectory()) walk(full)
       else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase()
-        if (['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs', '.py'].includes(ext)) {
+        if (['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs', '.py', '.kt', '.kts'].includes(ext)) {
           const st = statSync(full)
           if (st.size > 0 && st.size < 2 * 1024 * 1024) {
             out.push(path.relative(rootDir, full).split(path.sep).join('/'))
@@ -238,16 +257,436 @@ function resolvePyImport(fromFile, imp, fileSet, pyRoots) {
   return [...results]
 }
 
+function stripKotlinComments(line, state) {
+  let noComment = ''
+  let codeOnly = ''
+  let i = 0
+  while (i < line.length) {
+    const ch = line[i]
+    const next = line[i + 1]
+
+    if (state.inBlockComment) {
+      if (ch === '*' && next === '/') {
+        state.inBlockComment = false
+        i += 2
+      } else {
+        i += 1
+      }
+      continue
+    }
+
+    if (state.inTripleString) {
+      if (ch === '"' && line.slice(i, i + 3) === '"""') {
+        state.inTripleString = false
+        noComment += '"""'
+        codeOnly += '   '
+        i += 3
+      } else {
+        noComment += ch
+        codeOnly += ' '
+        i += 1
+      }
+      continue
+    }
+
+    if (ch === '/' && next === '*') {
+      state.inBlockComment = true
+      i += 2
+      continue
+    }
+    if (ch === '/' && next === '/') {
+      break
+    }
+
+    if (ch === '"' && line.slice(i, i + 3) === '"""') {
+      state.inTripleString = true
+      noComment += '"""'
+      codeOnly += '   '
+      i += 3
+      continue
+    }
+
+    if (ch === '"') {
+      noComment += '"'
+      codeOnly += ' '
+      i += 1
+      while (i < line.length) {
+        const sc = line[i]
+        noComment += sc
+        if (sc === '\\' && i + 1 < line.length) {
+          noComment += line[i + 1]
+          codeOnly += '  '
+          i += 2
+          continue
+        }
+        codeOnly += ' '
+        i += 1
+        if (sc === '"') break
+      }
+      continue
+    }
+
+    if (ch === '\'') {
+      noComment += '\''
+      codeOnly += ' '
+      i += 1
+      while (i < line.length) {
+        const sc = line[i]
+        noComment += sc
+        if (sc === '\\' && i + 1 < line.length) {
+          noComment += line[i + 1]
+          codeOnly += '  '
+          i += 2
+          continue
+        }
+        codeOnly += ' '
+        i += 1
+        if (sc === '\'') break
+      }
+      continue
+    }
+
+    noComment += ch
+    codeOnly += ch
+    i += 1
+  }
+  return { noComment, codeOnly }
+}
+
+function scanKotlinFile(rootDir, rel) {
+  const text = readFileSync(path.join(rootDir, rel), 'utf8')
+  const lines = text.split(/\r?\n/)
+  const symbols = []
+  const calls = []
+  const rawImports = []
+  const anchors = []
+  const exportedSymbols = []
+  const idents = new Set()
+  let ktPackage = ''
+
+  const state = { inBlockComment: false, inTripleString: false }
+  const classStack = [] // [{ name, depth, isCompanion }]
+  let pendingType = null // { name, startParen, sawOpenParen, isCompanion }
+  let pendingFun = null // { name, startParen, sawOpenParen, line }
+  let currentFn = null
+  let fnBraceDepth = -1
+  let exprFn = null
+  let exprParenBase = -1
+  let braceDepth = 0
+  let parenDepth = 0
+
+  const extractCallsFrom = (snippet, callerName, lineNo, skipDeclLine = false) => {
+    if (!callerName || !snippet) return
+    const tailSelf = callerName.split('.').pop()
+    for (const m of snippet.matchAll(/\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(/g)) {
+      const callee = m[1]
+      const tail = callee.split('.').pop()
+      if (KT_NOISE.has(callee) || KT_NOISE.has(tail)) continue
+      if (skipDeclLine && (callee === callerName || tail === tailSelf)) continue
+      if (callee === callerName || tail === tailSelf) continue
+      calls.push({ caller: callerName, callee, line: lineNo })
+    }
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1
+    const { noComment, codeOnly } = stripKotlinComments(lines[i], state)
+    const trimmed = codeOnly.trim()
+
+    // Collect identifiers from non-comment, non-string code for implicit same-package / wildcard resolution
+    if (trimmed) {
+      for (const m of codeOnly.matchAll(/\b([A-Za-z_]\w{2,})\b/g)) {
+        idents.add(m[1])
+      }
+    }
+
+    // Anchors from non-comment text (includes string literals)
+    if (noComment.trim()) {
+      for (const m of noComment.matchAll(/@(GET|POST|PUT|DELETE|PATCH|HEAD)\s*\(\s*"([^"]+)"/g)) {
+        anchors.push({ kind: 'route', value: `${m[1]} ${m[2]}`, line: lineNo })
+      }
+      for (const m of noComment.matchAll(/"(\/api\/[^"?\s#]+)/g)) {
+        anchors.push({ kind: 'route', value: m[1], line: lineNo })
+      }
+      for (const m of noComment.matchAll(/"(X-[A-Za-z0-9-]+|x-token|x-request-id|idempotency-key)"/g)) {
+        anchors.push({ kind: 'header', value: m[1], line: lineNo })
+      }
+      for (const m of noComment.matchAll(/"((?:[a-z][a-z0-9_]*\.){2,}[A-Z][A-Z0-9_]{2,})"/g)) {
+        anchors.push({ kind: 'intent', value: m[1], line: lineNo })
+      }
+      for (const m of noComment.matchAll(/System\.getenv\(\s*"([A-Z][A-Z0-9_]{2,})"\s*\)/g)) {
+        anchors.push({ kind: 'env', value: m[1], line: lineNo })
+      }
+    }
+
+    // Package & imports
+    if (trimmed) {
+      const pkgM = trimmed.match(/^package\s+([A-Za-z_][\w.]*)/)
+      if (pkgM && !ktPackage) ktPackage = pkgM[1]
+
+      const impM = trimmed.match(/^import\s+([A-Za-z_][\w.]*?)(\.\*)?(?:\s+as\s+[A-Za-z_]\w*)?\s*;?$/)
+      if (impM) {
+        rawImports.push({ fqn: impM[1], wildcard: Boolean(impM[2]) })
+      }
+    }
+
+    const parentEntry = classStack.length > 0 ? classStack[classStack.length - 1] : null
+    const atClassTop = parentEntry !== null && braceDepth === parentEntry.depth + 1
+    const atFileTop = classStack.length === 0 && !currentFn && braceDepth === 0
+    const canDeclareType = atFileTop || atClassTop
+    const canDeclareMember = (atFileTop || atClassTop) && !pendingFun
+
+    let declLineMatched = false
+    let handledExprLine = false
+    let openedTypeThisLine = false
+
+    if (trimmed && !trimmed.startsWith('package ') && !trimmed.startsWith('import ')) {
+      // 1) Companion object
+      const compM = canDeclareType && codeOnly.match(/^\s*(?:(?:public|private|protected|internal)\s+)?companion\s+object(?:\s+([A-Za-z_]\w*))?/)
+      if (compM) {
+        declLineMatched = true
+        const ownerName = parentEntry ? parentEntry.name : (compM[1] || 'Companion')
+        if (codeOnly.includes('{')) {
+          classStack.push({ name: ownerName, depth: braceDepth, isCompanion: true })
+          openedTypeThisLine = true
+          pendingType = null
+        } else {
+          pendingType = { name: ownerName, startParen: parenDepth, sawOpenParen: false, isCompanion: true }
+        }
+      }
+
+      // 2) Class / Interface / Object
+      const typeM = !declLineMatched && canDeclareType && codeOnly.match(/^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s*)*(?:(public|private|protected|internal|abstract|open|final|sealed|data|enum|value|inline|inner|annotation|expect|actual)\s+)*(class|interface|object)\s+([A-Za-z_]\w*)/)
+      if (typeM) {
+        declLineMatched = true
+        const rawKw = typeM[2]
+        const rawName = typeM[3]
+        const modPrefix = codeOnly.slice(0, codeOnly.indexOf(rawKw))
+        const isPrivate = /\bprivate\b/.test(modPrefix)
+        const kind = rawKw === 'interface' ? 'Interface' : rawKw === 'object' ? 'Object' : 'Class'
+        const qname = parentEntry ? `${parentEntry.name}.${rawName}` : rawName
+        symbols.push({ name: qname, kind, line: lineNo })
+        if (!parentEntry && !isPrivate && !KT_SKIP_EXPORT_NAMES.has(rawName)) {
+          exportedSymbols.push(rawName)
+        }
+        const openIdx = codeOnly.indexOf('{')
+        const closeIdx = codeOnly.lastIndexOf('}')
+        // Only push onto classStack if `{` opens and doesn't close on the exact same line (empty `{}` body)
+        if (openIdx >= 0 && (closeIdx < openIdx || (codeOnly.match(/\{/g) || []).length > (codeOnly.match(/\}/g) || []).length)) {
+          classStack.push({ name: qname, depth: braceDepth, isCompanion: false })
+          openedTypeThisLine = true
+          pendingType = null
+        } else if (openIdx < 0) {
+          const lineOpensP = (codeOnly.match(/\(/g) || []).length
+          const lineClosesP = (codeOnly.match(/\)/g) || []).length
+          const nextParen = parenDepth + lineOpensP - lineClosesP
+          if (lineOpensP > 0 && nextParen > parenDepth) {
+            pendingType = { name: qname, startParen: parenDepth, sawOpenParen: true, isCompanion: false }
+          } else {
+            pendingType = null
+          }
+        }
+      }
+
+      // 3) typealias
+      const taM = !declLineMatched && canDeclareType && codeOnly.match(/^\s*(?:(private|internal|public|protected)\s+)?typealias\s+([A-Za-z_]\w*)/)
+      if (taM) {
+        declLineMatched = true
+        const qname = parentEntry ? `${parentEntry.name}.${taM[2]}` : taM[2]
+        symbols.push({ name: qname, kind: 'Type', line: lineNo })
+        if (!parentEntry && taM[1] !== 'private' && !KT_SKIP_EXPORT_NAMES.has(taM[2])) {
+          exportedSymbols.push(taM[2])
+        }
+      }
+
+      // 4) Function declaration (top-level or class/object member, never local nested fun inside a function body)
+      const funM = !declLineMatched && canDeclareMember && codeOnly.match(/^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s*)*(?:(?:public|private|protected|internal|override|open|final|abstract|suspend|inline|infix|operator|tailrec|external|expect|actual)\s+)*fun\s+(?:<[^>]+>\s+)?(?:(?:[A-Za-z_][\w.<>, ?*]*)\.)?([A-Za-z_]\w*)\s*\(/)
+      if (funM) {
+        declLineMatched = true
+        const rawName = funM[1]
+        const funPos = codeOnly.search(/\bfun\b/)
+        const modPrefix = funPos >= 0 ? codeOnly.slice(0, funPos) : ''
+        const isPrivate = /\bprivate\b/.test(modPrefix)
+        const owner = parentEntry ? parentEntry.name : null
+        const qname = owner ? `${owner}.${rawName}` : rawName
+        const kind = owner ? 'Method' : 'Function'
+        symbols.push({ name: qname, kind, line: lineNo })
+        if (!owner && !isPrivate && !KT_SKIP_EXPORT_NAMES.has(rawName)) {
+          exportedSymbols.push(rawName)
+        }
+
+        // Determine if body is `{ ... }`, `= expr`, or multi-line signature
+        const afterName = codeOnly.slice(codeOnly.indexOf(rawName) + rawName.length)
+        const lineOpens = (afterName.match(/\(/g) || []).length
+        const lineCloses = (afterName.match(/\)/g) || []).length
+        const hasOpenBrace = afterName.includes('{')
+        const eqMatch = afterName.match(/\)[^=]*=(?!=)(.*)$/)
+        if (hasOpenBrace) {
+          const braceOpens = (codeOnly.match(/\{/g) || []).length
+          const braceCloses = (codeOnly.match(/\}/g) || []).length
+          if (braceOpens > braceCloses) {
+            currentFn = qname
+            fnBraceDepth = braceDepth
+          } else {
+            // Single-line block body: fun foo() { bar() }
+            const inner = codeOnly.slice(codeOnly.indexOf('{') + 1, codeOnly.lastIndexOf('}'))
+            extractCallsFrom(inner, qname, lineNo, true)
+          }
+          handledExprLine = true
+        } else if (eqMatch) {
+          const rhs = eqMatch[1]
+          extractCallsFrom(rhs, qname, lineNo, true)
+          handledExprLine = true
+          const nextParen = parenDepth + (codeOnly.match(/\(/g) || []).length - (codeOnly.match(/\)/g) || []).length
+          if (nextParen > parenDepth || rhs.trim() === '') {
+            exprFn = qname
+            exprParenBase = parenDepth
+          }
+        } else if (lineOpens > lineCloses) {
+          pendingFun = { name: qname, startParen: parenDepth, sawOpenParen: true, line: lineNo }
+        }
+      }
+
+      // 5) Constants (const val anywhere at top/object level, or uppercase top-level val)
+      if (!declLineMatched && canDeclareMember) {
+        const constValM = codeOnly.match(/^\s*(?:(public|private|protected|internal)\s+)?const\s+val\s+([A-Za-z_]\w*)/)
+        const topUpperValM = !constValM && atFileTop && codeOnly.match(/^\s*(?:(public|private|protected|internal)\s+)?val\s+([A-Z][A-Z0-9_]{2,})\b/)
+        const cm = constValM || topUpperValM
+        if (cm) {
+          declLineMatched = true
+          const owner = parentEntry ? parentEntry.name : null
+          const qname = owner ? `${owner}.${cm[2]}` : cm[2]
+          symbols.push({ name: qname, kind: 'Const', line: lineNo })
+          if (!owner && cm[1] !== 'private' && !KT_SKIP_EXPORT_NAMES.has(cm[2])) {
+            exportedSymbols.push(cm[2])
+          }
+        }
+      }
+    }
+
+    // Track multi-line pending type / function headers
+    if (!declLineMatched && pendingType) {
+      if (codeOnly.includes('(')) pendingType.sawOpenParen = true
+      const openIdx = codeOnly.indexOf('{')
+      const lineOpensP = (codeOnly.match(/\(/g) || []).length
+      const lineClosesP = (codeOnly.match(/\)/g) || []).length
+      const nextParen = parenDepth + lineOpensP - lineClosesP
+      if (openIdx >= 0 && nextParen <= pendingType.startParen) {
+        const braceOpens = (codeOnly.match(/\{/g) || []).length
+        const braceCloses = (codeOnly.match(/\}/g) || []).length
+        if (braceOpens > braceCloses) {
+          classStack.push({ name: pendingType.name, depth: braceDepth, isCompanion: pendingType.isCompanion })
+          openedTypeThisLine = true
+        }
+        pendingType = null
+      } else if (nextParen <= pendingType.startParen && !codeOnly.includes('{') && !trimmed.startsWith(':') && !trimmed.endsWith(',')) {
+        // Multi-line constructor closed without opening a class body (e.g. bodyless data class)
+        if (trimmed && !trimmed.startsWith(')')) pendingType = null
+      }
+    }
+
+    if (!declLineMatched && pendingFun) {
+      const openIdx = codeOnly.indexOf('{')
+      const lineOpensP = (codeOnly.match(/\(/g) || []).length
+      const lineClosesP = (codeOnly.match(/\)/g) || []).length
+      const nextParen = parenDepth + lineOpensP - lineClosesP
+      if (openIdx >= 0 && nextParen <= pendingFun.startParen) {
+        const braceOpens = (codeOnly.match(/\{/g) || []).length
+        const braceCloses = (codeOnly.match(/\}/g) || []).length
+        if (braceOpens > braceCloses) {
+          currentFn = pendingFun.name
+          fnBraceDepth = braceDepth
+        }
+        pendingFun = null
+      } else if (nextParen <= pendingFun.startParen && /=(?!=)/.test(codeOnly)) {
+        const eqIdx = codeOnly.indexOf('=')
+        extractCallsFrom(codeOnly.slice(eqIdx + 1), pendingFun.name, lineNo, true)
+        handledExprLine = true
+        if (codeOnly.slice(eqIdx + 1).trim() === '') {
+          exprFn = pendingFun.name
+          exprParenBase = pendingFun.startParen
+        }
+        pendingFun = null
+      } else if (nextParen <= pendingFun.startParen && trimmed.startsWith(')')) {
+        // Wait at most for next line if body opens on following line
+      }
+    }
+
+    // Call extraction for active block-body or continuation single-expression function
+    if (!declLineMatched && !handledExprLine) {
+      if (currentFn) {
+        extractCallsFrom(codeOnly, currentFn, lineNo, false)
+      } else if (exprFn) {
+        extractCallsFrom(codeOnly, exprFn, lineNo, false)
+      }
+    }
+
+    // Update brace/paren depth
+    const opensB = (codeOnly.match(/\{/g) || []).length
+    const closesB = (codeOnly.match(/\}/g) || []).length
+    const opensP = (codeOnly.match(/\(/g) || []).length
+    const closesP = (codeOnly.match(/\)/g) || []).length
+    braceDepth += opensB - closesB
+    parenDepth += opensP - closesP
+
+    if (exprFn && parenDepth <= exprParenBase && !trimmed.endsWith('=')) {
+      exprFn = null
+      exprParenBase = -1
+    }
+    if (currentFn && braceDepth <= fnBraceDepth && !declLineMatched) {
+      currentFn = null
+      fnBraceDepth = -1
+    }
+    while (classStack.length > 0 && !openedTypeThisLine && braceDepth <= classStack[classStack.length - 1].depth) {
+      classStack.pop()
+    }
+  }
+
+  // Deduplicate calls & anchors
+  const seenCalls = new Set()
+  const dedupCalls = calls.filter((c) => {
+    const k = `${c.caller}->${c.callee}`
+    if (seenCalls.has(k)) return false
+    seenCalls.add(k)
+    return true
+  }).slice(0, 60)
+
+  const seenAnchors = new Set()
+  const dedupAnchors = anchors.filter((a) => {
+    const k = `${a.kind}:${a.value}:${a.line}`
+    if (seenAnchors.has(k)) return false
+    seenAnchors.add(k)
+    return true
+  }).slice(0, 50)
+
+  return {
+    path: rel,
+    lang: 'kotlin',
+    loc: lines.length,
+    symbols,
+    calls: dedupCalls,
+    raw_imports: rawImports,
+    anchors: dedupAnchors,
+    kt_package: ktPackage,
+    kt_exported_symbols: [...new Set(exportedSymbols)],
+    kt_idents: idents,
+  }
+}
+
 export function buildIndex(rootDir) {
   const absRoot = path.resolve(rootDir)
   const files = walkFiles(absRoot)
   const fileSet = new Set(files)
   const pyFiles = files.filter((f) => f.endsWith('.py'))
-  const tsFiles = files.filter((f) => !f.endsWith('.py'))
+  const ktFiles = files.filter((f) => f.endsWith('.kt') || f.endsWith('.kts'))
+  const tsFiles = files.filter((f) => !f.endsWith('.py') && !f.endsWith('.kt') && !f.endsWith('.kts'))
 
   const records = []
   for (const rel of tsFiles) {
     records.push(scanTsJsFile(absRoot, rel))
+  }
+  for (const rel of ktFiles) {
+    records.push(scanKotlinFile(absRoot, rel))
   }
 
   if (pyFiles.length > 0) {
@@ -265,6 +704,28 @@ export function buildIndex(rootDir) {
 
   // Collect candidate Python package roots (top-level directories)
   const pyRoots = [...new Set(pyFiles.map((f) => (f.includes('/') ? f.split('/')[0] : '')).filter(Boolean))]
+
+  // Build Kotlin symbol/package lookup maps
+  const ktSymbolToFiles = new Map()
+  const ktPackageToFiles = new Map()
+  const addKtSym = (fqn, filePath) => {
+    if (!ktSymbolToFiles.has(fqn)) ktSymbolToFiles.set(fqn, new Set())
+    ktSymbolToFiles.get(fqn).add(filePath)
+  }
+  for (const rec of records) {
+    if (rec.lang !== 'kotlin' || !rec.kt_package) continue
+    const pkg = rec.kt_package
+    for (const sym of rec.kt_exported_symbols || []) {
+      addKtSym(`${pkg}.${sym}`, rec.path)
+    }
+    const stem = posixpath.basename(rec.path).replace(/\.kts?$/i, '')
+    if (stem) addKtSym(`${pkg}.${stem}`, rec.path)
+    if (!ktPackageToFiles.has(pkg)) ktPackageToFiles.set(pkg, [])
+    ktPackageToFiles.get(pkg).push({
+      path: rec.path,
+      symbols: (rec.kt_exported_symbols || []).filter((s) => s.length >= 3 && !KT_NOISE.has(s)),
+    })
+  }
 
   // Resolve forward & reverse import edges + implicit script dispatch edges (spawns / spawnedBy)
   const importsMap = Object.fromEntries(files.map((f) => [f, new Set()]))
@@ -303,6 +764,44 @@ export function buildIndex(rootDir) {
           spawnedByMap[target].add(rec.path)
         }
       }
+    } else if (rec.lang === 'kotlin') {
+      const idents = rec.kt_idents || new Set()
+      // 1) Explicit & wildcard imports
+      for (const imp of rec.raw_imports) {
+        if (imp.wildcard) {
+          const siblings = (ktPackageToFiles.get(imp.fqn) || []).filter((s) => s.path !== rec.path)
+          for (const sib of siblings) {
+            if (siblings.length === 1 || sib.symbols.some((sym) => idents.has(sym))) {
+              importsMap[rec.path].add(sib.path)
+              importedByMap[sib.path].add(rec.path)
+            }
+          }
+        } else {
+          let targets = ktSymbolToFiles.get(imp.fqn)
+          if (!targets || targets.size === 0) {
+            const lastDot = imp.fqn.lastIndexOf('.')
+            if (lastDot > 0) targets = ktSymbolToFiles.get(imp.fqn.slice(0, lastDot))
+          }
+          if (targets) {
+            for (const target of targets) {
+              if (target !== rec.path) {
+                importsMap[rec.path].add(target)
+                importedByMap[target].add(rec.path)
+              }
+            }
+          }
+        }
+      }
+      // 2) Same-package implicit references
+      if (rec.kt_package) {
+        const siblings = (ktPackageToFiles.get(rec.kt_package) || []).filter((s) => s.path !== rec.path)
+        for (const sib of siblings) {
+          if (sib.symbols.some((sym) => idents.has(sym))) {
+            importsMap[rec.path].add(sib.path)
+            importedByMap[sib.path].add(rec.path)
+          }
+        }
+      }
     } else {
       for (const spec of rec.raw_imports) {
         const target = resolveTsImport(rec.path, spec, fileSet)
@@ -314,6 +813,9 @@ export function buildIndex(rootDir) {
     }
     delete rec.raw_imports
     delete rec.script_refs
+    delete rec.kt_package
+    delete rec.kt_exported_symbols
+    delete rec.kt_idents
   }
 
   const fileEntries = records

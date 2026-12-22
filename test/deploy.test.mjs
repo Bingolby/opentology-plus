@@ -33,7 +33,7 @@ test('MCP handleRpcMessage handles initialize, ping, notifications, tools/list, 
 
   const listRes = handleRpcMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' })
   const toolNames = listRes.result.tools.map((t) => t.name)
-  assert.deepEqual(toolNames, ['opentology_query', 'opentology_scan'])
+  assert.deepEqual(toolNames, ['opentology_locate', 'opentology_query', 'opentology_scan'])
 
   const unknownMethod = handleRpcMessage({ jsonrpc: '2.0', id: 4, method: 'resources/list' })
   assert.equal(unknownMethod.error.code, -32601)

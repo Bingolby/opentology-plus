@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 
-const STOP_SUBS = new Set(['id', 'ts', 'js', 'py', 'to', 'in', 'of', 'is', 'on', 'or', 'as', 'at', 'by', 'v1', 'v2'])
+const STOP_SUBS = new Set(['id', 'ts', 'js', 'py', 'kt', 'to', 'in', 'of', 'is', 'on', 'or', 'as', 'at', 'by', 'v1', 'v2'])
 
 function tokenize(query) {
   // Preserve route-like tokens, header-like tokens, and standard identifiers
@@ -17,7 +17,7 @@ function tokenize(query) {
   return [...parts].slice(0, 18)
 }
 
-function formatCompactPaths(paths, limit = 24) {
+export function formatCompactPaths(paths, limit = 24) {
   const shown = paths.slice(0, limit)
   const groups = new Map()
   for (const p of shown) {
@@ -53,7 +53,7 @@ export function queryIndex(indexOrPath, query, { budget = 3600 } = {}) {
 
     let pathScore = 0
     for (const t of terms) {
-      if (baseLow === t || baseLow === `${t}.py` || baseLow === `${t}.ts`) pathScore += 14
+      if (baseLow === t || baseLow === `${t}.py` || baseLow === `${t}.ts` || baseLow === `${t}.kt` || baseLow === `${t}.js`) pathScore += 14
       else if (pLow.includes(t)) pathScore += 5
     }
 
@@ -117,7 +117,7 @@ export function queryIndex(indexOrPath, query, { budget = 3600 } = {}) {
     total += fanInBoost
 
     // Mildly down-rank _uat / _bak mirror copies unless query explicitly mentions uat/bak/test
-    if (!wantsUat && /(?:_uat|_bak|\/test\/|test_)/.test(pLow)) {
+    if (!wantsUat && /(?:_uat|_bak|\/test\/|\/androidtest\/|test_|test\.kt$)/.test(pLow)) {
       total *= 0.65
     }
 

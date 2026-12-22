@@ -1,27 +1,26 @@
 ---
 name: opentology-plus
-description: Query the OpenTology-Plus code knowledge graph before multi-file refactors, call-chain tracing, or route/env/header lookups.
+description: Unified single-entry code localization (`opentology_locate` / `opentology-plus locate`) combining exact line search with automatic, deduplicated graph context.
 ---
 
 # OpenTology-Plus Workflow
 
-Use OpenTology-Plus to map definitions, exact line numbers, `imported by` callers, `2-hop callers`, `spawns` edges, and route/env/header anchors before reading or editing multiple files.
+Use the single entry point **`opentology_locate`** (MCP) or **`opentology-plus locate`** (CLI) instead of choosing between separate `grep` and graph-query steps.
 
-## 1. Query First
+## 1. Locate First
 
-- **Via MCP** (preferred when configured): call `opentology_query` with short space-separated English symbols, module names, routes, env vars, or HTTP headers (for example `"GetEmbedding jlInterface"` or `"/asr/transcriptions X-JMC-Trace-ID"`). It auto-scans `.opentology-plus/index.json` if missing.
+- **Via MCP** (preferred): call `opentology_locate` with a symbol, `Class.method`, route (`/api/...`), header, intent, or literal/UI string. It auto-scans `.opentology-plus/index.json` if missing and deduplicates repeated graph notes within the session.
 - **Via CLI**:
   ```bash
-  opentology-plus query .opentology-plus/index.json "MysqlLib chedulingJobProd"
+  opentology-plus locate "GetEmbedding" --root .
+  opentology-plus locate "/api/song/url" --root .
   ```
-  If `.opentology-plus/index.json` does not exist yet or many files changed, build/refresh it first:
-  ```bash
-  opentology-plus scan . -o .opentology-plus/index.json
-  ```
+- **Lower-level graph view** (optional): `opentology_query` / `opentology-plus query` remains available when you specifically want broad keyword exploration across module summaries.
 
 ## 2. How to Read Results
 
-- **`defs: Name:line (Kind)`**: exact file and line of symbol definitions.
-- **`imported by (N)` / `2-hop callers (N)` / `spawned by`**: real callers and script dispatchers. Trace these before editing shared utilities or changing signatures.
-- **`calls`**: add the word `calls` to your query when you need per-line call sites across multiple files.
-- **Duplicate & Mirror Isolation**: when multiple files share the same symbol name, prefer files with active `imported by` callers; avoid `_uat`, `_bak`, or unreferenced duplicate directories unless the user explicitly asks to edit them.
+- **`locate [direct]`**: clean match with exact `file:line` sites and no extra graph noise. Edit directly.
+- **`locate [enriched]`**: triggered automatically when the match hits mirrors/backups, generated bundles, unreferenced duplicate copies, cross-language callers, or upstream/2-hop dependencies.
+- **`ISOLATE - do not edit unless asked`**: `_uat` / `_bak` mirrors, generated bundles (e.g. `dist/`, `assets/nodejs-project/`), or unreferenced copies — skip unless the user asks to edit them.
+- **`TESTS`**: test files referencing the target to run/verify after editing.
+- **`GRAPH`**: compact `cross-lang`, `upstream`, `2-hop`, and `spawns` / `spawned by` notes (shown once per session per defining/isolated file).

@@ -3,8 +3,35 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { writeIndex } from './indexer.mjs'
 import { queryIndex } from './query.mjs'
+import { createLocateSession, locateCode } from './locate.mjs'
 
 const TOOLS = [
+  {
+    name: 'opentology_locate',
+    description: 'Unified code localization tool: returns exact file:line matches and automatically attaches compact graph context (mirrors/bundles/unreferenced copies, cross-language hits, upstream/2-hop callers) only when relevant, with session deduplication. Auto-scans if index is missing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Identifier, dotted symbol (Class.method), route (/api/...), header, intent, or literal text (including non-ASCII/UI text).',
+        },
+        root: {
+          type: 'string',
+          description: 'Repository root directory (defaults to server --root).',
+        },
+        budget: {
+          type: 'number',
+          description: 'Max output character budget (default 1800).',
+        },
+        includeIsolated: {
+          type: 'boolean',
+          description: 'Include mirror/backup/bundle/test files in primary HITS (default false).',
+        },
+      },
+      required: ['query'],
+    },
+  },
   {
     name: 'opentology_query',
     description: 'Query OpenTology-Plus code graph (defs, line numbers, imports, imported by, 2-hop callers, spawns, routes/env/headers). Auto-scans if index is missing.',
@@ -46,8 +73,26 @@ const TOOLS = [
   },
 ]
 
-function callTool(name, args, defaultRoot) {
+function callTool(name, args, defaultRoot, session) {
   const rootDir = path.resolve(args?.root || defaultRoot)
+
+  if (name === 'opentology_locate') {
+    const q = typeof args?.query === 'string' ? args.query.trim() : ''
+    if (!q) {
+      return {
+        content: [{ type: 'text', text: 'Error: query must be a non-empty string' }],
+        isError: true,
+      }
+    }
+    const rawBudget = Number(args?.budget)
+    const budget = Number.isFinite(rawBudget) && rawBudget > 0 ? rawBudget : 1800
+    const res = locateCode(rootDir, q, {
+      budget,
+      includeIsolated: Boolean(args?.includeIsolated),
+      session,
+    })
+    return { content: [{ type: 'text', text: res.text }] }
+  }
 
   if (name === 'opentology_query') {
     const q = typeof args?.query === 'string' ? args.query.trim() : ''
@@ -86,7 +131,7 @@ function callTool(name, args, defaultRoot) {
 /**
  * Handle a single JSON-RPC 2.0 request/notification for the OpenTology-Plus MCP server.
  */
-export function handleRpcMessage(msg, { defaultRoot = process.cwd() } = {}) {
+export function handleRpcMessage(msg, { defaultRoot = process.cwd(), session = null } = {}) {
   if (!msg || typeof msg !== 'object') {
     return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }
   }
@@ -118,7 +163,7 @@ export function handleRpcMessage(msg, { defaultRoot = process.cwd() } = {}) {
 
   if (method === 'tools/call') {
     try {
-      const result = callTool(params?.name, params?.arguments || {}, defaultRoot)
+      const result = callTool(params?.name, params?.arguments || {}, defaultRoot, session || createLocateSession())
       return { jsonrpc: '2.0', id, result }
     } catch (err) {
       return {
@@ -143,6 +188,7 @@ export function handleRpcMessage(msg, { defaultRoot = process.cwd() } = {}) {
  * Start a newline-delimited JSON-RPC stdio MCP server.
  */
 export function startMcpServer({ defaultRoot = process.cwd() } = {}) {
+  const session = createLocateSession()
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
   rl.on('line', (line) => {
     const trimmed = line.trim()
@@ -156,7 +202,7 @@ export function startMcpServer({ defaultRoot = process.cwd() } = {}) {
       )
       return
     }
-    const res = handleRpcMessage(msg, { defaultRoot })
+    const res = handleRpcMessage(msg, { defaultRoot, session })
     if (res !== null) {
       process.stdout.write(JSON.stringify(res) + '\n')
     }

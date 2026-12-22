@@ -23,7 +23,11 @@ In controlled benchmarks comparing Bare Agent vs. Graphify, OpenTology 0.4.1, an
 ## Quick Start
 
 ```bash
-# Scan a repository (TypeScript / JavaScript / Python)
+# Unified single-entry code localization (exact lines + automatic graph enrichment, auto-scans if missing)
+node bin/opentology-plus.mjs locate "GetEmbedding" --root /path/to/repo
+node bin/opentology-plus.mjs locate "/api/song/url" --root /path/to/repo
+
+# Scan a repository (TypeScript / JavaScript / Python / Kotlin)
 node bin/opentology-plus.mjs scan /path/to/repo -o .opentology-plus/index.json
 
 # Query the index
@@ -51,7 +55,8 @@ node bin/opentology-plus.mjs init /path/to/target-repo --mcp --local-path
 
 - **`AGENTS.md` template** (`templates/AGENTS.md`): idempotently injected between `<!-- opentology-plus:start -->` and `<!-- opentology-plus:end -->` markers so agents query the index before multi-file edits and avoid `_uat` / unreferenced duplicates.
 - **Agent Skill** (`skills/opentology-plus/SKILL.md`): installed to `.agents/skills/opentology-plus/SKILL.md` (customizable via `--skill-dir`, e.g. `.claude/skills`).
-- **Lightweight stdio MCP Server** (`bin/opentology-plus-mcp.mjs`, template in `templates/mcp.json`): zero-dependency JSON-RPC 2.0 server exposing two compact tools:
+- **Lightweight stdio MCP Server** (`bin/opentology-plus-mcp.mjs`, template in `templates/mcp.json`): zero-dependency JSON-RPC 2.0 server exposing three tools:
+  - `opentology_locate(query, root?, budget?, includeIsolated?)` — **recommended single entry point**: combines line-accurate search with automatic, session-deduplicated graph enrichment (`direct` vs `enriched`, mirror/bundle/duplicate isolation, optional JSONL telemetry via `OPENTOLOGY_TELEMETRY_LOG`).
   - `opentology_query(query, root?, budget?)` — auto-scans `.opentology-plus/index.json` if missing, then returns `queryIndex(...)`.
   - `opentology_scan(root?, outPath?)` — builds or refreshes `.opentology-plus/index.json`.
 - **Git hygiene**: commit `AGENTS.md`, the Skill file, and `.mcp.json`; keep `.opentology-plus/` in `.gitignore` (index rebuilds locally in < 1s).
