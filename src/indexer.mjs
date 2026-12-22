@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const IGNORE_DIRS = new Set([
-  '.git', 'node_modules', '__pycache__', '.pytest_cache', 'dist', 'build',
-  'vendor', 'graphify-out', '.opentology', 'archify-out', '.venv', 'venv',
+  '.git', 'node_modules', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache',
+  'dist', 'build', 'coverage', '.next', '.nuxt', '.turbo', '.cache',
+  'vendor', 'graphify-out', '.opentology', '.opentology-plus', 'archify-out', '.venv', 'venv',
+  '.pi', '.agents', '.claude', '.cursor', '.trae', '.codex', '.windsurf', '.vscode', '.idea',
 ])
 
 const TS_NOISE = new Set([

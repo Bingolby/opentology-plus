@@ -194,3 +194,21 @@ test('CLI locate --json, MCP opentology_locate, and JSONL telemetry work end-to-
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('indexer & locate ignore agent/skill/tool dot-directories like .pi and .agents', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'ot-ignore-dots-'))
+  try {
+    mkdirSync(path.join(tmp, 'src'), { recursive: true })
+    mkdirSync(path.join(tmp, '.pi/skills/ppt-master/scripts'), { recursive: true })
+    mkdirSync(path.join(tmp, '.agents/skills/helper'), { recursive: true })
+    writeFileSync(path.join(tmp, 'src/errors.ts'), `export class RuntimeError extends Error {}\n`)
+    writeFileSync(path.join(tmp, '.pi/skills/ppt-master/scripts/render.py'), `raise RuntimeError('noise')\n`)
+    writeFileSync(path.join(tmp, '.agents/skills/helper/tool.py'), `raise RuntimeError('agent noise')\n`)
+
+    const res = locateCode(tmp, 'RuntimeError')
+    assert.deepEqual(res.hits.map((h) => h.path), ['src/errors.ts'])
+    assert.doesNotMatch(res.text, /\.pi\/|\.agents\//)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
