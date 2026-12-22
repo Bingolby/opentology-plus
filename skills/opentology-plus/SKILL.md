@@ -27,6 +27,6 @@ Use the single entry point **`opentology_locate`** (MCP) or **`opentology-plus l
 
 ## 3. Read & Edit Efficiently
 
-- **Slice-read around returned lines**: once `opentology_locate` gives exact line numbers, read only the needed window (±15 lines via `offset`/`limit` or `sed -n`) instead of reading whole >200-LOC files.
-- **Use line-span grouping**: when a file shows `L116-216 (9 sites: ...)`, inspect that span and cover all sites in one edit pass to avoid missed-site rework.
-- **One-shot micro-context**: for small pinpoint lookups (≤3 sites), pass `contextLines: 2` (or `--context 2`) to inspect surrounding code without an extra file-read round trip.
+- **Keep round trips minimal**: once `opentology_locate` returns exact `file:line` sites, read and edit directly—do not split small/medium files (<500 LOC) into multiple slice-read turns.
+- **Slice-read only very large files (>500 LOC)**: when a hit lands in a large file or shows a `Lstart-end (N sites)` span, read that span in one pass so all sites are covered without rework.
+- **Optional micro-context**: `contextLines` (or `--context 2`) is available when a 1–2 site lookup needs a quick peek without a separate file read.
