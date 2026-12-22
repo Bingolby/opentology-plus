@@ -237,3 +237,58 @@ test('locate normalizes trailing call parens and declaration keyword prefixes', 
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('locate groups >=5 hits per file with line-span and supports optional budget-capped contextLines', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'ot-locate-ctx-'))
+  try {
+    mkdirSync(path.join(tmp, 'app'), { recursive: true })
+    writeFileSync(
+      path.join(tmp, 'app/multi.py'),
+      [
+        'def emit():',
+        '    a = Event(1)',
+        '    b = Event(2)',
+        '    c = Event(3)',
+        '    d = Event(4)',
+        '    e = Event(5)',
+        '    return [a, b, c, d, e]',
+      ].join('\n') + '\n',
+    )
+    writeFileSync(
+      path.join(tmp, 'app/single.py'),
+      [
+        'def setup():',
+        '    x = 1',
+        '    return TargetCall(x)',
+        '    # done',
+      ].join('\n') + '\n',
+    )
+
+    const rSpan = locateCode(tmp, 'Event')
+    assert.match(rSpan.text, /app\/multi\.py: L2-6 \(5 sites: 2,3,4,5,6\)/)
+
+    const rCtx = locateCode(tmp, 'TargetCall', { contextLines: 1 })
+    assert.match(rCtx.text, />\s+3\|     return TargetCall\(x\)/)
+    assert.match(rCtx.text, /\s+2\|     x = 1/)
+
+    // Tight budget degrades contextLines gracefully while preserving filename & line
+    const rTight = locateCode(tmp, 'TargetCall', { contextLines: 2, budget: 110 })
+    assert.match(rTight.text, /app\/single\.py: L3/)
+    assert.ok(!rTight.text.includes('x = 1'))
+
+    // MCP forwards contextLines
+    const mcpRes = handleRpcMessage(
+      {
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'tools/call',
+        params: { name: 'opentology_locate', arguments: { query: 'TargetCall', contextLines: 1 } },
+      },
+      { defaultRoot: tmp },
+    )
+    assert.equal(mcpRes.result.isError, undefined)
+    assert.match(mcpRes.result.content[0].text, />\s+3\|     return TargetCall\(x\)/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})

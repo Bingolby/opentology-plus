@@ -24,3 +24,9 @@ Use the single entry point **`opentology_locate`** (MCP) or **`opentology-plus l
 - **`ISOLATE - do not edit unless asked`**: `_uat` / `_bak` mirrors, generated bundles (e.g. `dist/`, `assets/nodejs-project/`), or unreferenced copies — skip unless the user asks to edit them.
 - **`TESTS`**: test files referencing the target to run/verify after editing.
 - **`GRAPH`**: compact `cross-lang`, `upstream`, `2-hop`, and `spawns` / `spawned by` notes (shown once per session per defining/isolated file).
+
+## 3. Read & Edit Efficiently
+
+- **Slice-read around returned lines**: once `opentology_locate` gives exact line numbers, read only the needed window (±15 lines via `offset`/`limit` or `sed -n`) instead of reading whole >200-LOC files.
+- **Use line-span grouping**: when a file shows `L116-216 (9 sites: ...)`, inspect that span and cover all sites in one edit pass to avoid missed-site rework.
+- **One-shot micro-context**: for small pinpoint lookups (≤3 sites), pass `contextLines: 2` (or `--context 2`) to inspect surrounding code without an extra file-read round trip.

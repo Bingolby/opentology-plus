@@ -8,7 +8,7 @@ import { createLocateSession, locateCode } from './locate.mjs'
 const TOOLS = [
   {
     name: 'opentology_locate',
-    description: 'Unified code localization tool: returns exact file:line matches and automatically attaches compact graph context (mirrors/bundles/unreferenced copies, cross-language hits, upstream/2-hop callers) only when relevant, with session deduplication. Auto-scans if index is missing.',
+    description: 'Unified code localization tool: returns exact file:line matches (with line-span grouping for multi-site files) and automatically attaches compact graph context (mirrors/bundles/unreferenced copies, cross-language hits, upstream/2-hop callers) only when relevant, with session deduplication. After locate, slice-read around returned lines instead of reading whole large files; pass contextLines (1-5) for pinpoint hits to inspect code in one step. Auto-scans if index is missing.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -23,6 +23,10 @@ const TOOLS = [
         budget: {
           type: 'number',
           description: 'Max output character budget (default 1800).',
+        },
+        contextLines: {
+          type: 'number',
+          description: 'Optional surrounding source lines (1-5, default 0) to include around hit lines within budget.',
         },
         includeIsolated: {
           type: 'boolean',
@@ -86,8 +90,11 @@ function callTool(name, args, defaultRoot, session) {
     }
     const rawBudget = Number(args?.budget)
     const budget = Number.isFinite(rawBudget) && rawBudget > 0 ? rawBudget : 1800
+    const rawCtx = Number(args?.contextLines)
+    const contextLines = Number.isFinite(rawCtx) && rawCtx > 0 ? Math.min(5, Math.floor(rawCtx)) : 0
     const res = locateCode(rootDir, q, {
       budget,
+      contextLines,
       includeIsolated: Boolean(args?.includeIsolated),
       session,
     })

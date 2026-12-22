@@ -9,7 +9,7 @@ const [cmd, ...args] = process.argv.slice(2)
 function printUsage() {
   console.error(
     'Usage:\n' +
-      '  opentology-plus locate <query> [--root dir] [--index path] [--budget 1800] [--include-isolated] [--json]\n' +
+      '  opentology-plus locate <query> [--root dir] [--index path] [--budget 1800] [--context 0] [--include-isolated] [--json]\n' +
       '  opentology-plus scan <dir> -o <index.json>\n' +
       '  opentology-plus query <index.json> <keywords> [--budget 3600]\n' +
       '  opentology-plus init [dir] [--agents] [--skill] [--mcp] [--all] [--no-scan] [--skill-dir .agents/skills] [--local-path]',
@@ -20,6 +20,7 @@ function parseLocateArgs(rest) {
   let root = '.'
   let indexPath = ''
   let budget = 1800
+  let contextLines = 0
   let includeIsolated = false
   let asJson = false
   const queryParts = []
@@ -32,11 +33,13 @@ function parseLocateArgs(rest) {
     else if (a.startsWith('--index=')) indexPath = a.slice('--index='.length)
     else if (a === '--budget' && rest[i + 1]) budget = Number(rest[++i])
     else if (a.startsWith('--budget=')) budget = Number(a.slice('--budget='.length))
+    else if ((a === '--context' || a === '-C') && rest[i + 1]) contextLines = Number(rest[++i])
+    else if (a.startsWith('--context=')) contextLines = Number(a.slice('--context='.length))
     else if (a === '--include-isolated') includeIsolated = true
     else if (a === '--json') asJson = true
     else queryParts.push(a)
   }
-  return { root, indexPath, budget, includeIsolated, asJson, query: queryParts.join(' ').trim() }
+  return { root, indexPath, budget, contextLines, includeIsolated, asJson, query: queryParts.join(' ').trim() }
 }
 
 function parseInitArgs(rest) {
@@ -66,7 +69,7 @@ function parseInitArgs(rest) {
 }
 
 if (cmd === 'locate') {
-  const { root, indexPath, budget, includeIsolated, asJson, query } = parseLocateArgs(args)
+  const { root, indexPath, budget, contextLines, includeIsolated, asJson, query } = parseLocateArgs(args)
   if (!query) {
     printUsage()
     process.exit(1)
@@ -74,6 +77,7 @@ if (cmd === 'locate') {
   const res = locateCode(root, query, {
     indexPath: indexPath || undefined,
     budget,
+    contextLines,
     includeIsolated,
   })
   console.log(asJson ? JSON.stringify(res, null, 2) : res.text)

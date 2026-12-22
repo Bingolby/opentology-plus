@@ -536,6 +536,43 @@ function buildGraphNotes(hits, isolated, tests, byPath, parsed, usedGraphFallbac
   }
 }
 
+function buildContextBlocks(absRoot, hits, contextLines, maxTotalWindows = 6) {
+  if (!contextLines || contextLines <= 0) return
+  let remaining = maxTotalWindows
+  for (const h of hits) {
+    if (remaining <= 0 || !h.lines || h.lines.length === 0) continue
+    let lines
+    try {
+      lines = readFileSync(path.join(absRoot, h.path), 'utf8').split(/\r?\n/)
+    } catch {
+      continue
+    }
+    const hitSet = new Set(h.lines)
+    const windows = []
+    for (const ln of h.lines) {
+      const start = Math.max(1, ln - contextLines)
+      const end = Math.min(lines.length, ln + contextLines)
+      const prev = windows[windows.length - 1]
+      if (prev && start <= prev.end + 1) {
+        prev.end = Math.max(prev.end, end)
+      } else {
+        if (windows.length >= remaining) break
+        windows.push({ start, end })
+      }
+    }
+    if (windows.length === 0) continue
+    remaining -= windows.length
+    h.contextBlocks = windows.map(({ start, end }) => {
+      const rendered = []
+      for (let ln = start; ln <= end; ln++) {
+        const mark = hitSet.has(ln) ? '>' : ' '
+        rendered.push(`    ${mark}${String(ln).padStart(4)}| ${(lines[ln - 1] || '').slice(0, 120)}`)
+      }
+      return { start, end, text: rendered.join('\n') }
+    })
+  }
+}
+
 export function formatLocateResult(res, { budget = 1800 } = {}) {
   const { query, mode, hits, isolated, tests, graphNotes, dedupSkipped, degraded, usedGraphFallback } = res
   const totalSites = hits.reduce((s, h) => s + h.sites, 0)
@@ -550,7 +587,7 @@ export function formatLocateResult(res, { budget = 1800 } = {}) {
     return `${header}\nNo matches found in ${res.indexedFiles} indexed files.`
   }
 
-  const render = ({ maxLines, includeSnippets, includeGraph, includeIsolateDetail, fileOnly }) => {
+  const render = ({ maxLines, includeContext, includeSnippets, includeGraph, includeIsolateDetail, fileOnly }) => {
     const out = [header]
     if (hits.length > 0) {
       out.push('HITS')
@@ -561,10 +598,26 @@ export function formatLocateResult(res, { budget = 1800 } = {}) {
         }
         const shown = h.lines.slice(0, maxLines)
         const extra = h.lines.length > maxLines ? `+${h.lines.length - maxLines}` : ''
-        const linePart = shown.length > 0 ? `L${shown.join(',')}${extra}` : `${h.sites} match`
+        let linePart
+        if (shown.length > 0) {
+          if (h.lines.length >= 5) {
+            const firstLn = h.lines[0]
+            const lastLn = h.lines[h.lines.length - 1]
+            linePart = `L${firstLn}-${lastLn} (${h.lines.length} sites: ${shown.join(',')}${extra})`
+          } else {
+            linePart = `L${shown.join(',')}${extra}`
+          }
+        } else {
+          linePart = `${h.sites} match`
+        }
         const defTag = h.defs.length > 0 ? ` [def L${h.defs[0].line}]` : ''
-        const snip = includeSnippets && h.snippet ? `  // ${h.snippet}` : ''
+        const snip = includeSnippets && !includeContext && h.snippet ? `  // ${h.snippet}` : ''
         out.push(`  ${h.path}: ${linePart}${defTag}${snip}`)
+        if (includeContext && h.contextBlocks && h.contextBlocks.length > 0) {
+          for (const blk of h.contextBlocks) {
+            out.push(blk.text)
+          }
+        }
       }
     }
 
@@ -600,13 +653,17 @@ export function formatLocateResult(res, { budget = 1800 } = {}) {
     return out.join('\n')
   }
 
+  const hasContext = hits.some((h) => h.contextBlocks && h.contextBlocks.length > 0)
   const allowSnippets = hits.length <= 4 && totalSites <= 12
   const levels = [
-    { maxLines: 10, includeSnippets: allowSnippets, includeGraph: true, includeIsolateDetail: true, fileOnly: false },
-    { maxLines: 10, includeSnippets: false, includeGraph: true, includeIsolateDetail: true, fileOnly: false },
-    { maxLines: 10, includeSnippets: false, includeGraph: false, includeIsolateDetail: false, fileOnly: false },
-    { maxLines: 4, includeSnippets: false, includeGraph: false, includeIsolateDetail: false, fileOnly: false },
-    { maxLines: 0, includeSnippets: false, includeGraph: false, includeIsolateDetail: false, fileOnly: true },
+    ...(hasContext
+      ? [{ maxLines: 10, includeContext: true, includeSnippets: false, includeGraph: true, includeIsolateDetail: true, fileOnly: false }]
+      : []),
+    { maxLines: 10, includeContext: false, includeSnippets: allowSnippets, includeGraph: true, includeIsolateDetail: true, fileOnly: false },
+    { maxLines: 10, includeContext: false, includeSnippets: false, includeGraph: true, includeIsolateDetail: true, fileOnly: false },
+    { maxLines: 10, includeContext: false, includeSnippets: false, includeGraph: false, includeIsolateDetail: false, fileOnly: false },
+    { maxLines: 4, includeContext: false, includeSnippets: false, includeGraph: false, includeIsolateDetail: false, fileOnly: false },
+    { maxLines: 0, includeContext: false, includeSnippets: false, includeGraph: false, includeIsolateDetail: false, fileOnly: true },
   ]
 
   let best = ''
@@ -639,12 +696,17 @@ export function locateCode(rootDir, query, opts = {}) {
     throw new Error('query must be a non-empty string')
   }
   const budget = Number.isFinite(Number(opts.budget)) && Number(opts.budget) > 0 ? Number(opts.budget) : 1800
+  const rawCtx = Number(opts.contextLines)
+  const contextLines = Number.isFinite(rawCtx) && rawCtx > 0 ? Math.min(5, Math.floor(rawCtx)) : 0
   const session = opts.session || null
   const { index } = loadIndexForLocate(absRoot, opts)
   const parsed = classifyQuery(rawQuery)
 
   const { rawMatches, byPath, degraded, usedGraphFallback } = scanLineHits(absRoot, index, parsed)
   const { hits, isolated, tests } = classifyMatches(rawMatches, byPath, parsed, Boolean(opts.includeIsolated))
+  if (contextLines > 0) {
+    buildContextBlocks(absRoot, hits, contextLines)
+  }
   const { mode, notes, dedupSkipped, signals } = buildGraphNotes(
     hits, isolated, tests, byPath, parsed, usedGraphFallback, session,
   )
