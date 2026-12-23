@@ -8,7 +8,7 @@ import { createLocateSession, locateCode } from './locate.mjs'
 const TOOLS = [
   {
     name: 'opentology_locate',
-    description: 'Unified code localization tool: returns exact file:line matches (with line-span grouping for multi-site files) and automatically attaches compact graph context (mirrors/bundles/unreferenced copies, cross-language hits, upstream/2-hop callers) only when relevant, with session deduplication. Auto-scans if index is missing.',
+    description: 'Unified code navigation tool with two modes: (1) mode="locate" (default) for cross-file editing, caller discovery, and mirror/UAT isolation (compact file:line + graph notes; skip if exact edit file paths are already given); (2) mode="explore" for architecture Q&A and unfamiliar end-to-end flows (returns 1-hop dependency flow + verbatim line-numbered source in 1-2 calls, replacing Read). Auto-scans if index is missing.',
     inputSchema: {
       type: 'object',
       properties: {

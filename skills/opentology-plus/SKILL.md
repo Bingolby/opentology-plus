@@ -7,15 +7,12 @@ description: Unified single-entry code localization (`opentology_locate` / `open
 
 Use the single entry point **`opentology_locate`** (MCP) or **`opentology-plus locate`** (CLI) instead of choosing between separate `grep` and graph-query steps.
 
-## 1. Locate First
+## 1. Choose Mode by Task Intent
 
-- **Via MCP** (preferred): call `opentology_locate` with a symbol, `Class.method`, route (`/api/...`), header, intent, or literal/UI string. It auto-scans `.opentology-plus/index.json` if missing and deduplicates repeated graph notes within the session.
-- **Via CLI**:
-  ```bash
-  opentology-plus locate "GetEmbedding" --root .
-  opentology-plus locate "/api/song/url" --root .
-  ```
-- **Lower-level graph view** (optional): `opentology_query` / `opentology-plus query` remains available when you specifically want broad keyword exploration across module summaries.
+- **Architecture Q&A / unfamiliar flows (`mode="explore"`)**: call `opentology_locate(query, mode="explore")` (or `opentology-plus locate "<terms>" --mode explore`) to receive the 1-hop flow graph and verbatim line-numbered source excerpts in 1–2 calls. Treat returned source as already Read.
+- **Cross-file editing / unknown callers / mirror isolation (`mode="locate"`, default)**: call `opentology_locate(query)` (or `opentology-plus locate "<target>" --root .`) for compact `file:line` hits, upstream callers, and `ISOLATE` warnings. Avoid `mode="explore"` right before editing to prevent double-reading.
+- **Skip when exact paths are already known**: if the user request already specifies the exact file path(s) to edit and no unknown cross-file callers need discovery, read and edit directly without adding extra `locate` round-trips.
+- **Lower-level graph view** (optional): `opentology_query` / `opentology-plus query` remains available for broad module-summary inspection.
 
 ## 2. How to Read Results
 
