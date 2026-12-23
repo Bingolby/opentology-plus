@@ -10,7 +10,7 @@ Use the single entry point **`opentology_locate`** (MCP) or **`opentology-plus l
 ## 1. Choose Mode by Task Intent
 
 - **Architecture Q&A / unfamiliar flows (`mode="explore"`)**: call `opentology_locate(query, mode="explore")` (or `opentology-plus locate "<terms>" --mode explore`) to receive the 1-hop flow graph and verbatim line-numbered source excerpts in 1–2 calls. Treat returned source as already Read.
-- **Cross-file editing / unknown callers / mirror isolation (`mode="locate"`, default)**: call `opentology_locate(query)` (or `opentology-plus locate "<target>" --root .`) for compact `file:line` hits, upstream callers, and `ISOLATE` warnings. Avoid `mode="explore"` right before editing to prevent double-reading.
+- **Cross-file editing / unknown callers / mirror isolation (`mode="locate"`, default)**: call `opentology_locate(query)` (or `opentology-plus locate "<target>" --root .`) for compact `file:line` hits, upstream callers, and `ISOLATE` warnings. Avoid `mode="explore"` right before editing to prevent double-reading. After receiving the impacted file/line map, batch parallel reads and edits to reduce round-trips.
 - **Lower-level graph view** (optional): `opentology_query` / `opentology-plus query` remains available for broad module-summary inspection.
 
 ## 2. How to Read Results

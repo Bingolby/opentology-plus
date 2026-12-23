@@ -8,7 +8,7 @@ import { createLocateSession, locateCode } from './locate.mjs'
 const TOOLS = [
   {
     name: 'opentology_locate',
-    description: 'Unified code navigation tool with two modes: (1) mode="locate" (default) for cross-file editing, caller discovery, and mirror/UAT isolation (compact file:line + graph notes); (2) mode="explore" for architecture Q&A and unfamiliar end-to-end flows (returns 1-hop dependency flow + verbatim line-numbered source in 1-2 calls, replacing Read). Auto-scans if index is missing.',
+    description: 'Unified code navigation tool with two modes: (1) mode="locate" (default) for cross-file editing, caller discovery, and mirror/UAT isolation (compact file:line + graph notes; batch parallel reads/edits across returned files to minimize turns); (2) mode="explore" for architecture Q&A and unfamiliar end-to-end flows (returns 1-hop dependency flow + verbatim line-numbered source in 1-2 calls, replacing Read). Auto-scans if index is missing.',
     inputSchema: {
       type: 'object',
       properties: {
