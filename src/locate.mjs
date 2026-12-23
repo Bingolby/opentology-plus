@@ -3,6 +3,7 @@ import path from 'node:path'
 import posixpath from 'node:path/posix'
 import { writeIndex } from './indexer.mjs'
 import { formatCompactPaths } from './query.mjs'
+import { exploreCode } from './explore.mjs'
 
 const MIRROR_RE = /(?:_uat|_bak|_old|_copy|_backup)\b/i
 const MIRROR_DIR_RE = /(?:^|\/)(?:bak|backup|old|deprecated|legacy)(?:\/|$)/i
@@ -700,6 +701,25 @@ export function locateCode(rootDir, query, opts = {}) {
   const contextLines = Number.isFinite(rawCtx) && rawCtx > 0 ? Math.min(5, Math.floor(rawCtx)) : 0
   const session = opts.session || null
   const { index } = loadIndexForLocate(absRoot, opts)
+  if (opts.mode === 'explore') {
+    const expBudget = Number.isFinite(Number(opts.budget)) && Number(opts.budget) > 0 ? Number(opts.budget) : undefined
+    const exp = exploreCode(absRoot, index, rawQuery, {
+      budget: expBudget,
+      includeIsolated: Boolean(opts.includeIsolated),
+      session,
+    })
+    const telemetryPath = opts.telemetryPath || process.env.OPENTOLOGY_TELEMETRY_LOG || ''
+    writeTelemetry(telemetryPath, {
+      ts: new Date().toISOString(),
+      root: absRoot,
+      query: rawQuery,
+      mode: 'explore',
+      hitFiles: exp.hitFiles,
+      chars: exp.text.length,
+      ms: Date.now() - t0,
+    })
+    return exp
+  }
   const parsed = classifyQuery(rawQuery)
 
   const { rawMatches, byPath, degraded, usedGraphFallback } = scanLineHits(absRoot, index, parsed)

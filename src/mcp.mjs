@@ -32,6 +32,11 @@ const TOOLS = [
           type: 'boolean',
           description: 'Include mirror/backup/bundle/test files in primary HITS (default false).',
         },
+        mode: {
+          type: 'string',
+          enum: ['locate', 'explore'],
+          description: 'Use "locate" (default) for exact symbol/line localization, or "explore" for graph-guided architectural chain + verbatim source excerpts.',
+        },
       },
       required: ['query'],
     },
@@ -88,14 +93,16 @@ function callTool(name, args, defaultRoot, session) {
         isError: true,
       }
     }
+    const mode = args?.mode === 'explore' ? 'explore' : 'locate'
     const rawBudget = Number(args?.budget)
-    const budget = Number.isFinite(rawBudget) && rawBudget > 0 ? rawBudget : 1800
+    const budget = Number.isFinite(rawBudget) && rawBudget > 0 ? rawBudget : (mode === 'explore' ? undefined : 1800)
     const rawCtx = Number(args?.contextLines)
     const contextLines = Number.isFinite(rawCtx) && rawCtx > 0 ? Math.min(5, Math.floor(rawCtx)) : 0
     const res = locateCode(rootDir, q, {
       budget,
       contextLines,
       includeIsolated: Boolean(args?.includeIsolated),
+      mode,
       session,
     })
     return { content: [{ type: 'text', text: res.text }] }
