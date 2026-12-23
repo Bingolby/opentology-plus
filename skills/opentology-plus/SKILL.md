@@ -11,7 +11,6 @@ Use the single entry point **`opentology_locate`** (MCP) or **`opentology-plus l
 
 - **Architecture Q&A / unfamiliar flows (`mode="explore"`)**: call `opentology_locate(query, mode="explore")` (or `opentology-plus locate "<terms>" --mode explore`) to receive the 1-hop flow graph and verbatim line-numbered source excerpts in 1–2 calls. Treat returned source as already Read.
 - **Cross-file editing / unknown callers / mirror isolation (`mode="locate"`, default)**: call `opentology_locate(query)` (or `opentology-plus locate "<target>" --root .`) for compact `file:line` hits, upstream callers, and `ISOLATE` warnings. Avoid `mode="explore"` right before editing to prevent double-reading.
-- **Skip when exact paths are already known**: if the user request already specifies the exact file path(s) to edit and no unknown cross-file callers need discovery, read and edit directly without adding extra `locate` round-trips.
 - **Lower-level graph view** (optional): `opentology_query` / `opentology-plus query` remains available for broad module-summary inspection.
 
 ## 2. How to Read Results
