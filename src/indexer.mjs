@@ -50,10 +50,18 @@ function walkFiles(rootDir) {
       if (entry.isDirectory()) walk(full)
       else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase()
-        if (['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs', '.py', '.kt', '.kts'].includes(ext)) {
+        if (['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs', '.cjs', '.py', '.kt', '.kts', '.java', '.c', '.cc', '.cpp', '.cxx', '.h', '.hpp', '.proto'].includes(ext)) {
           const st = statSync(full)
           if (st.size > 0 && st.size < 2 * 1024 * 1024) {
             out.push(path.relative(rootDir, full).split(path.sep).join('/'))
+          }
+        } else if (ext === '.html' || ext === '.htm') {
+          const st = statSync(full)
+          if (st.size > 0 && st.size < 512 * 1024) {
+            const head = readFileSync(full, 'utf8')
+            if (/<script\b/i.test(head)) {
+              out.push(path.relative(rootDir, full).split(path.sep).join('/'))
+            }
           }
         }
       }
@@ -97,6 +105,10 @@ function scanTsJsFile(rootDir, rel) {
     }
     for (const m of line.matchAll(/['"](X-[A-Za-z0-9-]+|x-request-id|idempotency-key)['"]/g)) {
       anchors.push({ kind: 'header', value: m[1], line: lineNo })
+    }
+    for (const m of line.matchAll(/(?:fetch|api|post|get|del|request)\s*\(\s*[`'"](\/api\/[A-Za-z0-9_/:.?=&${}-]+)[`'"]/g)) {
+      const cleanRoute = m[1].replace(/\$\{[^}]+\}/g, ':param').split('?')[0]
+      if (cleanRoute) anchors.push({ kind: 'route', value: cleanRoute, line: lineNo })
     }
 
     // Class / Function / Exported const / Interface / Type declarations
@@ -675,21 +687,127 @@ function scanKotlinFile(rootDir, rel) {
   }
 }
 
+function scanHtmlFile(rootDir, rel) {
+  const text = readFileSync(path.join(rootDir, rel), 'utf8')
+  const lines = text.split(/\r?\n/)
+  const symbols = []
+  const calls = []
+  const rawImports = []
+  const anchors = []
+  let inScript = false
+  let currentFn = null
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1
+    const line = lines[i]
+    for (const m of line.matchAll(/<script[^>]*\bsrc=['"]([^'"]+)['"]/gi)) {
+      if (!/^https?:\/\//i.test(m[1])) rawImports.push(m[1].startsWith('.') ? m[1] : `./${m[1].replace(/^\/+/, '')}`)
+    }
+    if (/<script\b(?![^>]*\bsrc=)/i.test(line)) inScript = true
+    if (inScript) {
+      const fnM = line.match(/^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/)
+      if (fnM) {
+        symbols.push({ name: fnM[1], kind: 'Function', line: lineNo })
+        currentFn = fnM[1]
+      }
+      for (const m of line.matchAll(/[`'"](\/api\/[A-Za-z0-9_/:.?=&${}-]+)[`'"]/g)) {
+        const cleanRoute = m[1].replace(/\$\{[^}]+\}/g, ':param').split('?')[0]
+        if (cleanRoute) anchors.push({ kind: 'route', value: cleanRoute, line: lineNo })
+      }
+      if (currentFn && !fnM) {
+        for (const m of line.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)) {
+          const callee = m[1]
+          if (['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'function'].includes(callee) || TS_NOISE.has(callee) || callee === currentFn) continue
+          calls.push({ caller: currentFn, callee, line: lineNo })
+        }
+      }
+    }
+    const lowLine = line.toLowerCase()
+    if (lowLine.includes('</script>') && lowLine.lastIndexOf('</script>') > lowLine.lastIndexOf('<script')) {
+      inScript = false; currentFn = null
+    }
+  }
+  const seenA = new Set()
+  const dedupAnchors = anchors.filter((a) => { const k = `${a.kind}:${a.value}`; if (seenA.has(k)) return false; seenA.add(k); return true }).slice(0, 40)
+  return { path: rel, lang: 'html', loc: lines.length, symbols, calls: calls.slice(0, 80), raw_imports: [...new Set(rawImports)], anchors: dedupAnchors }
+}
+
+function scanJavaFile(rootDir, rel) {
+  const text = readFileSync(path.join(rootDir, rel), 'utf8')
+  const lines = text.split(/\r?\n/)
+  const symbols = []; const rawImports = []; const exportedSymbols = []; const idents = new Set()
+  let pkg = null; let currentClass = null
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1; const line = lines[i]
+    const pkgM = line.match(/^\s*package\s+([A-Za-z_][\w.]*)\s*;/)
+    if (pkgM && !pkg) pkg = pkgM[1]
+    const impM = line.match(/^\s*import\s+(?:static\s+)?([A-Za-z_][\w.*]*)\s*;/)
+    if (impM) rawImports.push({ fqn: impM[1].replace(/\.\*$/, ''), wildcard: impM[1].endsWith('.*') })
+    const clsM = line.match(/^\s*(?:public\s+|protected\s+|private\s+|abstract\s+|final\s+|static\s+)*(?:class|interface|enum)\s+([A-Za-z_][\w]*)/)
+    if (clsM) { symbols.push({ name: clsM[1], kind: 'Class', line: lineNo }); exportedSymbols.push(clsM[1]); currentClass = clsM[1] }
+    else if (currentClass) {
+      const mM = line.match(/^\s*(?:public|protected|private)\s+(?:static\s+|final\s+|synchronized\s+|native\s+)*[A-Za-z0-9_<>\[\], ?]+\s+([a-zA-Z_][\w]*)\s*\(/)
+      if (mM && !['if', 'for', 'while', 'switch', 'catch', currentClass].includes(mM[1])) {
+        symbols.push({ name: `${currentClass}.${mM[1]}`, kind: 'Method', line: lineNo })
+      }
+    }
+    for (const m of line.matchAll(/\b([A-Za-z_][A-Za-z0-9_]{2,})\b/g)) idents.add(m[1])
+  }
+  return { path: rel, lang: 'java', loc: lines.length, symbols, calls: [], raw_imports: rawImports, anchors: [], kt_package: pkg, kt_exported_symbols: [...new Set(exportedSymbols)], kt_idents: idents }
+}
+
+function scanCppFile(rootDir, rel) {
+  const text = readFileSync(path.join(rootDir, rel), 'utf8')
+  const lines = text.split(/\r?\n/)
+  const symbols = []; const rawImports = []; const anchors = []
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1; const line = lines[i]
+    const incM = line.match(/^\s*#include\s+"([^"]+)"/)
+    if (incM) rawImports.push(incM[1].startsWith('.') ? incM[1] : `./${incM[1]}`)
+    const clsM = line.match(/^\s*(?:class|struct)\s+([A-Za-z_][\w]*)\b/)
+    if (clsM) symbols.push({ name: clsM[1], kind: 'Class', line: lineNo })
+    const jniM = line.match(/\b(Java_[A-Za-z0-9_]+)\s*\(/)
+    if (jniM) { symbols.push({ name: jniM[1], kind: 'Function', line: lineNo }); anchors.push({ kind: 'jni', value: jniM[1], line: lineNo }) }
+    else {
+      const fnM = line.match(/^\s*(?:extern\s+"C"\s+)?(?:static\s+|inline\s+|virtual\s+)?[A-Za-z0-9_:*&<> ]+\s+([A-Za-z_][\w:]*)\s*\([^;]*\)\s*(?:const\s*)?\{/)
+      if (fnM && !['if', 'for', 'while', 'switch', 'catch'].includes(fnM[1])) symbols.push({ name: fnM[1], kind: 'Function', line: lineNo })
+    }
+  }
+  return { path: rel, lang: 'cpp', loc: lines.length, symbols, calls: [], raw_imports: [...new Set(rawImports)], anchors }
+}
+
+function scanProtoFile(rootDir, rel) {
+  const text = readFileSync(path.join(rootDir, rel), 'utf8')
+  const lines = text.split(/\r?\n/)
+  const symbols = []; const rawImports = []
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1; const line = lines[i]
+    const impM = line.match(/^\s*import\s+['"]([^'"]+)['"]\s*;/)
+    if (impM) rawImports.push(impM[1].startsWith('.') ? impM[1] : `./${impM[1]}`)
+    const m = line.match(/^\s*(service|rpc|message|enum)\s+([A-Za-z_][\w]*)/)
+    if (m) symbols.push({ name: m[2], kind: m[1][0].toUpperCase() + m[1].slice(1), line: lineNo })
+  }
+  return { path: rel, lang: 'proto', loc: lines.length, symbols, calls: [], raw_imports: [...new Set(rawImports)], anchors: [] }
+}
+
 export function buildIndex(rootDir) {
   const absRoot = path.resolve(rootDir)
   const files = walkFiles(absRoot)
   const fileSet = new Set(files)
   const pyFiles = files.filter((f) => f.endsWith('.py'))
   const ktFiles = files.filter((f) => f.endsWith('.kt') || f.endsWith('.kts'))
-  const tsFiles = files.filter((f) => !f.endsWith('.py') && !f.endsWith('.kt') && !f.endsWith('.kts'))
+  const javaFiles = files.filter((f) => f.endsWith('.java'))
+  const cppFiles = files.filter((f) => /\.(c|cc|cpp|cxx|h|hpp)$/i.test(f))
+  const protoFiles = files.filter((f) => f.endsWith('.proto'))
+  const htmlFiles = files.filter((f) => /\.html?$/i.test(f))
+  const tsFiles = files.filter((f) => /\.(ts|tsx|mts|js|jsx|mjs|cjs)$/i.test(f))
 
   const records = []
-  for (const rel of tsFiles) {
-    records.push(scanTsJsFile(absRoot, rel))
-  }
-  for (const rel of ktFiles) {
-    records.push(scanKotlinFile(absRoot, rel))
-  }
+  for (const rel of tsFiles) records.push(scanTsJsFile(absRoot, rel))
+  for (const rel of ktFiles) records.push(scanKotlinFile(absRoot, rel))
+  for (const rel of javaFiles) records.push(scanJavaFile(absRoot, rel))
+  for (const rel of cppFiles) records.push(scanCppFile(absRoot, rel))
+  for (const rel of protoFiles) records.push(scanProtoFile(absRoot, rel))
+  for (const rel of htmlFiles) records.push(scanHtmlFile(absRoot, rel))
 
   if (pyFiles.length > 0) {
     const pyScript = path.join(HERE, 'py_ast_scan.py')
@@ -715,12 +833,12 @@ export function buildIndex(rootDir) {
     ktSymbolToFiles.get(fqn).add(filePath)
   }
   for (const rec of records) {
-    if (rec.lang !== 'kotlin' || !rec.kt_package) continue
+    if ((rec.lang !== 'kotlin' && rec.lang !== 'java') || !rec.kt_package) continue
     const pkg = rec.kt_package
     for (const sym of rec.kt_exported_symbols || []) {
       addKtSym(`${pkg}.${sym}`, rec.path)
     }
-    const stem = posixpath.basename(rec.path).replace(/\.kts?$/i, '')
+    const stem = posixpath.basename(rec.path).replace(/\.(kts?|java)$/i, '')
     if (stem) addKtSym(`${pkg}.${stem}`, rec.path)
     if (!ktPackageToFiles.has(pkg)) ktPackageToFiles.set(pkg, [])
     ktPackageToFiles.get(pkg).push({
@@ -766,7 +884,7 @@ export function buildIndex(rootDir) {
           spawnedByMap[target].add(rec.path)
         }
       }
-    } else if (rec.lang === 'kotlin') {
+    } else if (rec.lang === 'kotlin' || rec.lang === 'java') {
       const idents = rec.kt_idents || new Set()
       // 1) Explicit & wildcard imports
       for (const imp of rec.raw_imports) {
